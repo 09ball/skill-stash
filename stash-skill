@@ -1,0 +1,33 @@
+#!/bin/sh
+# stash-skill: launcher for the skill-stash tools (Linux, POSIX sh).
+#
+#   stash-skill [OPTIONS] SKILL            save a skill (default command)
+#   stash-skill import-settings [OPTIONS]  save AI tool settings files
+set -eu
+
+# Resolve symlinks so this launcher also works when installed on PATH.
+SCRIPT=$0
+while [ -L "$SCRIPT" ]; do
+  SCRIPT_DIR=$(CDPATH= cd -P -- "$(dirname -- "$SCRIPT")" && pwd -P)
+  LINK=$(readlink "$SCRIPT")
+  case "$LINK" in
+    /*) SCRIPT=$LINK ;;
+    *) SCRIPT=$SCRIPT_DIR/$LINK ;;
+  esac
+done
+
+ROOT=$(CDPATH= cd -P -- "$(dirname -- "$SCRIPT")" && pwd -P)
+
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "stash-skill: python3 is required but was not found on PATH" >&2
+  exit 127
+fi
+
+case "${1:-}" in
+  import-settings)
+    shift
+    exec python3 -B "$ROOT/scripts/import-settings.py" "$@"
+    ;;
+esac
+
+exec python3 -B "$ROOT/scripts/save-skill.py" "$@"

@@ -1,0 +1,122 @@
+#!/bin/sh
+# Install (or remove) the stash-skill command as a symlink in a bin directory.
+#
+#   ./install-stash-skill [--bin-dir DIR]              install
+#   ./install-stash-skill --uninstall [--bin-dir DIR]  remove our symlink
+#
+# The default bin directory is $HOME/.local/bin. The installer only ever
+# creates or removes a symlink named stash-skill that points at the launcher
+# in this checkout; it refuses to touch anything else.
+set -eu
+
+usage() {
+  cat <<'USAGE'
+Usage: install-stash-skill [--bin-dir DIR] [--uninstall]
+
+Installs the stash-skill command as a symlink in DIR (default: ~/.local/bin).
+Safe to re-run. Refuses to replace any existing file or symlink that it did
+not create.
+
+  --bin-dir DIR   install into DIR instead of ~/.local/bin
+  --uninstall     remove the symlink, but only if it points at this checkout
+  -h, --help      show this help
+USAGE
+}
+
+BIN_DIR=
+UNINSTALL=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --bin-dir)
+      if [ $# -lt 2 ] || [ -z "$2" ]; then
+        echo "--bin-dir needs a directory argument" >&2
+        exit 2
+      fi
+      BIN_DIR=$2
+      shift 2
+      ;;
+    --bin-dir=*)
+      BIN_DIR=${1#--bin-dir=}
+      if [ -z "$BIN_DIR" ]; then
+        echo "--bin-dir needs a directory argument" >&2
+        exit 2
+      fi
+      shift
+      ;;
+    --uninstall)
+      UNINSTALL=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "Unknown argument: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [ -z "$BIN_DIR" ]; then
+  if [ -z "${HOME:-}" ]; then
+    echo "HOME is not set; pass --bin-dir DIR" >&2
+    exit 1
+  fi
+  BIN_DIR=$HOME/.local/bin
+fi
+
+# Strip trailing slashes (but keep a bare "/") so "~/bin/" matches PATH entries.
+while :; do
+  case $BIN_DIR in
+    ?*/) BIN_DIR=${BIN_DIR%/} ;;
+    *) break ;;
+  esac
+done
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+SOURCE=$ROOT/stash-skill
+TARGET=$BIN_DIR/stash-skill
+
+if [ "$UNINSTALL" -eq 1 ]; then
+  if [ -L "$TARGET" ] && [ "$(readlink "$TARGET")" = "$SOURCE" ]; then
+    rm -- "$TARGET"
+    echo "Removed: $TARGET"
+  elif [ -L "$TARGET" ] || [ -e "$TARGET" ]; then
+    echo "Refusing to remove $TARGET: it is not a symlink to $SOURCE" >&2
+    exit 1
+  else
+    echo "Not installed: $TARGET"
+  fi
+  exit 0
+fi
+
+if [ ! -x "$SOURCE" ]; then
+  echo "Launcher is missing or not executable: $SOURCE" >&2
+  exit 1
+fi
+
+mkdir -p -- "$BIN_DIR"
+
+if [ -L "$TARGET" ]; then
+  if [ "$(readlink "$TARGET")" = "$SOURCE" ]; then
+    echo "Already installed: $TARGET"
+  else
+    echo "Refusing to replace existing symlink: $TARGET -> $(readlink "$TARGET")" >&2
+    exit 1
+  fi
+elif [ -e "$TARGET" ]; then
+  echo "Refusing to replace existing file: $TARGET" >&2
+  exit 1
+else
+  ln -s -- "$SOURCE" "$TARGET"
+  echo "Installed: $TARGET -> $SOURCE"
+fi
+
+case ":${PATH:-}:" in
+  *":$BIN_DIR:"*) ;;
+  *)
+    echo "Note: $BIN_DIR is not currently on PATH; add it to your shell startup config."
+    ;;
+esac

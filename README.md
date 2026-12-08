@@ -1,0 +1,170 @@
+# skill-stash
+
+`stash-skill` is a small command-line tool that saves copies of AI agent
+**skills** (directories containing a `SKILL.md`) and **settings files** (JSON)
+into a library directory of your choice, and keeps a `catalog.json` that
+records where each item came from and where to reinstall it.
+
+This repository contains only the tool. It ships no skills, settings, or other
+assets: you supply what you want to save.
+
+Linux only. POSIX `sh` and Python 3 standard library; no other dependencies.
+
+## Prerequisites
+
+- Linux with a POSIX `sh`
+- `python3` on your `PATH` (developed and tested with Python 3.14; only the
+  standard library is used)
+
+## Install
+
+From a checkout of this repository:
+
+```sh
+./install-stash-skill
+```
+
+This creates a symlink `~/.local/bin/stash-skill` pointing at the launcher in
+this checkout, so keep the checkout where it is. Make sure `~/.local/bin` is on
+your `PATH` (the installer tells you if it is not).
+
+The installer is safe to re-run. It only ever creates a symlink named
+`stash-skill`, and it refuses to replace any existing file or symlink that it
+did not create. Options:
+
+```sh
+./install-stash-skill --bin-dir ~/bin   # install somewhere else
+./install-stash-skill --uninstall       # remove our symlink (only ours)
+```
+
+You can also skip installing and run `./stash-skill` directly; the launcher
+finds its own location, including when called through a symlink.
+
+## Where saved content goes
+
+By default everything is stored under the XDG data directory:
+
+```
+${XDG_DATA_HOME:-~/.local/share}/skill-stash/
+├── catalog.json
+├── skills/<name>/...      saved skills
+└── config/<name>.json     saved settings files
+```
+
+(An empty or non-absolute `XDG_DATA_HOME` is ignored, as the XDG spec says.)
+Pass `--library-dir DIR` to either command to use a different directory, for
+example one inside a private Git repository you manage yourself. Files are
+created readable only by you (mode 0600 / directories 0700). Nothing is ever
+written to the tool's own checkout.
+
+## Save a skill
+
+Pass the path to a skill directory:
+
+```sh
+stash-skill ~/some/place/my-skill
+stash-skill ./my-skill --library-dir ~/backups/ai
+stash-skill ./my-skill --source https://example.com/owner/repo --install-to '~/.claude/skills/my-skill'
+```
+
+Or pass just the name of an installed skill. The name is looked up in every
+`--search-dir DIR` you give (each is a folder that contains skill folders), and
+then in the usual locations under both the current directory and your home
+directory: `.agents/skills`, `.claude/skills`, `.opencode/skills`,
+`.config/opencode/skills`, and `skills`. If several installs match, the most
+recently modified `SKILL.md` wins.
+
+```sh
+stash-skill my-skill --search-dir ~/work/shared-skills --search-dir ~/other
+```
+
+Behavior:
+
+- The skill is copied to `<library>/skills/<name>/` (the name is the directory
+  name, lowercased and made filesystem-safe) and recorded in `catalog.json`
+  with its source (from `--source`, or a Skills CLI lockfile if one is found,
+  otherwise "not recorded by installer") and install location.
+- It never overwrites: if the skill is already saved, the command stops.
+- Symlinks inside a skill are refused rather than followed.
+- These are skipped and reported (file or directory names, matched
+  case-insensitively): `.git`, `backups`, `cache`, `node_modules`, `sessions`,
+  `telemetry`, and these credential-looking names:
+  - `.env` and `.env.<anything>`
+  - `credential` or `credentials`, optionally with a leading `.` and/or a
+    `.<extension>` (for example `credentials.json`, `.credentials`)
+  - `auth.json`
+  - `secret` or `secrets`, optionally with a `.<extension>`
+  - `token` or `tokens`, optionally followed by `.json`
+  - anything ending in `.key`, `.pem`, `.p12` or `.pfx`
+- The copy is staged and moved into place, so a refused skill saves nothing.
+
+## Save settings files
+
+Name the JSON files you want to keep:
+
+```sh
+stash-skill import-settings ~/.claude/settings.json
+stash-skill import-settings ~/.config/opencode/opencode.json --name opencode-global
+```
+
+Each file is saved as `<library>/config/<name>.json` (name derived from the
+file name, or `--name` for a single file) and recorded in `catalog.json`. All
+files are checked before any is written. Re-running with the same file
+refreshes it. Replacing a saved file that came from a *different* source needs
+`--force`. Settings are only copied into the library; live config files are
+never modified or installed. Pass the real file path, not a symlink to it.
+
+If you have a skill folder literally named `import-settings`, call
+`scripts/save-skill.py` directly or pass it as `./import-settings`.
+
+## Limits of credential scanning
+
+Both commands refuse content that looks like it contains a credential. This is
+**best-effort, not a guarantee**:
+
+- Skill files (any type): refused if they contain a private-key header or a
+  token that looks like an OpenAI/Anthropic-style `sk-…`, GitHub (`ghp_`,
+  `gho_`, `ghu_`, `ghs_`, `github_pat_`), Slack (`xox…`), Google (`AIza…`) or
+  AWS (`AKIA…`) key.
+- JSON files (settings, and `.json` inside skills): additionally refused if a
+  field whose name contains `api key`, `access key`, `auth`, `credential`,
+  `password`, `private key`, `secret` or `token` holds a non-empty value.
+  References such as `${MY_KEY}`, `$MY_KEY` or `{env:MY_KEY}` are allowed.
+  That match is broad and will have false positives (for example `author` or
+  `max_tokens`); such files are refused and not copied.
+- It will **miss** credentials in other shapes: passwords in prose or
+  non-JSON config, keys from other providers, encoded or split secrets,
+  connection strings, and secrets inside binary files.
+
+Always review what was saved, especially before putting the library in a
+shared location or a Git repository. Treat the library as private data.
+
+## Tests
+
+```sh
+python3 -B -m unittest discover -s tests -v
+for f in stash-skill install-stash-skill; do sh -n "$f"; done   # shell syntax check
+```
+
+Tests run against temporary `HOME` and `XDG_DATA_HOME` directories and never
+touch your real home, data, or `~/.local/bin`. Use `python3 -B` (as above) so
+Python does not write `__pycache__` into the checkout (the plain
+`python3 -m unittest discover -s tests -v` also passes; it only leaves ignored
+bytecode under `tests/`). A hygiene test fails if bytecode appears anywhere
+else in the project. The launcher and scripts already avoid writing bytecode
+themselves.
+
+## Layout
+
+```
+stash-skill            launcher (resolves symlinks; also dispatches import-settings)
+install-stash-skill    installer / uninstaller
+scripts/save-skill.py  skill saving
+scripts/import-settings.py  settings saving
+scripts/stash_common.py     shared scanning, catalog and path helpers
+tests/                 unittest suite
+```
+
+## License
+
+MIT. See [LICENSE](LICENSE).
