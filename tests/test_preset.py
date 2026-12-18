@@ -4,7 +4,6 @@ import json
 import os
 import stat
 import unittest
-from pathlib import Path
 
 from helpers import LAUNCHER, SandboxCase
 
@@ -20,8 +19,8 @@ class PresetTests(SandboxCase):
     def catalog(self) -> dict:
         return json.loads((self.lib / "catalog.json").read_text())
 
-    def presets_file(self) -> dict:
-        return json.loads((self.lib / "presets.json").read_text())
+    def presets(self) -> list:
+        return self.catalog()["presets"]
 
     def save(self, name: str = "alpha") -> None:
         skill = self.make_skill(self.tmp / "src", name)
@@ -36,13 +35,18 @@ class PresetTests(SandboxCase):
         live = self.home / ".claude" / "settings.json"
         live.parent.mkdir(parents=True)
         live.write_text(content)
-        run = self.import_settings(
-            str(live), "--name", name, "--library-dir", str(self.lib)
-        )
+        run = self.import_settings(str(live), "--name", name, "--library-dir", str(self.lib))
         self.assertEqual(run.code, 0, run.err)
 
     def live_settings(self) -> Path:
         return self.home / ".claude" / "settings.json"
+
+    def add_env_preset(self) -> None:
+        self.save("alpha")
+        self.save_settings()
+        run = self.preset("add", "env", "alpha", "--settings", "claude-global",
+                          "--library-dir", str(self.lib))
+        self.assertEqual(run.code, 0, run.err)
 
     # ---- add ---------------------------------------------------------------
 
@@ -53,7 +57,7 @@ class PresetTests(SandboxCase):
         run = self.preset("add", "frontend", "alpha", "beta", "--settings", "claude-global",
                           "--library-dir", str(self.lib))
         self.assertEqual(run.code, 0, run.err)
-        stored = self.presets_file()["presets"]
+        stored = self.presets()
         self.assertEqual(len(stored), 1)
         self.assertEqual(stored[0]["name"], "frontend")
         self.assertEqual(stored[0]["skills"], ["alpha", "beta"])
@@ -65,7 +69,7 @@ class PresetTests(SandboxCase):
         self.preset("add", "frontend", "alpha", "--library-dir", str(self.lib))
         run = self.preset("add", "frontend", "alpha", "beta", "--library-dir", str(self.lib))
         self.assertEqual(run.code, 0, run.err)
-        stored = self.presets_file()["presets"]
+        stored = self.presets()
         self.assertEqual(len(stored), 1)
         self.assertEqual(stored[0]["skills"], ["alpha", "beta"])
 
@@ -74,7 +78,7 @@ class PresetTests(SandboxCase):
         run = self.preset("add", "frontend", "alpha", "gamma", "--library-dir", str(self.lib))
         self.assertEqual(run.code, 1)
         self.assertIn("gamma", run.err)
-        self.assertFalse((self.lib / "presets.json").exists())
+        self.assertEqual(self.presets(), [])
 
     def test_add_refuses_unknown_setting(self):
         self.save("alpha")
@@ -82,6 +86,7 @@ class PresetTests(SandboxCase):
                           "--library-dir", str(self.lib))
         self.assertEqual(run.code, 1)
         self.assertIn("nope", run.err)
+        self.assertEqual(self.presets(), [])
 
     def test_add_refuses_preset_without_members(self):
         self.save("alpha")
@@ -102,8 +107,20 @@ class PresetTests(SandboxCase):
         self.preset("add", "frontend", "alpha", "beta", "--library-dir", str(self.lib))
         run = self.preset("remove", "frontend", "--skill", "alpha", "--library-dir", str(self.lib))
         self.assertEqual(run.code, 0, run.err)
-        stored = self.presets_file()["presets"]
+        stored = self.presets()
         self.assertEqual(stored[0]["skills"], ["beta"])
+
+    def test_remove_setting_member(self):
+        self.save("alpha")
+        self.save_settings()
+        self.preset("add", "env", "alpha", "--settings", "claude-global",
+                    "--library-dir", str(self.lib))
+        run = self.preset("remove", "env", "--setting", "claude-global",
+                          "--library-dir", str(self.lib))
+        self.assertEqual(run.code, 0, run.err)
+        stored = self.presets()
+        self.assertEqual(stored[0]["skills"], ["alpha"])
+        self.assertEqual(stored[0]["settings"], [])
 
     def test_remove_last_member_drops_preset_and_install_records(self):
         self.save("alpha")
@@ -111,11 +128,10 @@ class PresetTests(SandboxCase):
         install = self.preset("install", "frontend", "--to", str(self.target),
                               "--library-dir", str(self.lib))
         self.assertEqual(install.code, 0, install.err)
-        self.assertTrue(self.catalog()["presets"][0]["installs"])
+        self.assertTrue(self.presets()[0]["installs"])
         run = self.preset("remove", "frontend", "--skill", "alpha", "--library-dir", str(self.lib))
         self.assertEqual(run.code, 0, run.err)
-        self.assertEqual(self.presets_file()["presets"], [])
-        self.assertEqual(self.catalog()["presets"], [])
+        self.assertEqual(self.presets(), [])
 
     def test_remove_without_flags_drops_whole_preset(self):
         self.save("alpha")
@@ -123,8 +139,7 @@ class PresetTests(SandboxCase):
         self.preset("install", "frontend", "--to", str(self.target), "--library-dir", str(self.lib))
         run = self.preset("remove", "frontend", "--library-dir", str(self.lib))
         self.assertEqual(run.code, 0, run.err)
-        self.assertEqual(self.presets_file()["presets"], [])
-        self.assertEqual(self.catalog()["presets"], [])
+        self.assertEqual(self.presets(), [])
 
     def test_remove_unknown_preset_is_clean(self):
         run = self.preset("remove", "ghost", "--library-dir", str(self.lib))
@@ -198,7 +213,7 @@ class PresetTests(SandboxCase):
         run = self.preset("install", "env", "--to", str(self.target), "--library-dir", str(self.lib))
         self.assertEqual(run.code, 0, run.err)
         self.assertEqual(live.read_text(), '{"theme": "dark"}\n')
-        entry = self.catalog()["presets"][0]
+        entry = self.presets()[0]
         self.assertNotIn("skills_to", entry["installs"][0])
         self.assertEqual(entry["installs"][0]["settings"], ["~/.claude/settings.json"])
 
@@ -220,10 +235,10 @@ class PresetTests(SandboxCase):
         self.save("alpha")
         self.save_settings()
         self.preset("add", "frontend", "alpha", "--library-dir", str(self.lib))
-        data = self.presets_file()
+        data = self.catalog()
         data["presets"][0]["skills"].append("gamma")
         data["presets"][0]["settings"].append("gone")
-        (self.lib / "presets.json").write_text(json.dumps(data))
+        (self.lib / "catalog.json").write_text(json.dumps(data))
         run = self.preset("install", "frontend", "--to", str(self.target),
                           "--library-dir", str(self.lib))
         self.assertEqual(run.code, 1)
@@ -250,13 +265,26 @@ class PresetTests(SandboxCase):
         self.preset("add", "frontend", "alpha", "--library-dir", str(self.lib))
         self.preset("install", "frontend", "--to", str(self.target), "--library-dir", str(self.lib))
         self.preset("install", "frontend", "--to", str(self.target), "--library-dir", str(self.lib))
-        installs = self.catalog()["presets"][0]["installs"]
+        installs = self.presets()[0]["installs"]
         self.assertEqual(len(installs), 1)
         other = self.tmp / "targets" / "agents"
         self.preset("install", "frontend", "--to", str(other), "--library-dir", str(self.lib))
-        installs = self.catalog()["presets"][0]["installs"]
+        installs = self.presets()[0]["installs"]
         self.assertEqual(len(installs), 2)
         self.assertEqual(installs[1]["skills_to"], str(other))
+
+    def test_mixed_install_ledger_entry_has_skills_to_and_settings(self):
+        self.save("alpha")
+        self.save_settings()
+        self.preset("add", "frontend", "alpha", "--settings", "claude-global",
+                    "--library-dir", str(self.lib))
+        run = self.preset("install", "frontend", "--to", str(self.target),
+                          "--library-dir", str(self.lib))
+        self.assertEqual(run.code, 0, run.err)
+        installs = self.presets()[0]["installs"]
+        self.assertEqual(len(installs), 1)
+        self.assertEqual(installs[0]["skills_to"], str(self.target))
+        self.assertEqual(installs[0]["settings"], ["~/.claude/settings.json"])
 
     def test_install_unknown_preset(self):
         run = self.preset("install", "ghost", "--to", str(self.target), "--library-dir", str(self.lib))
@@ -273,13 +301,69 @@ class PresetTests(SandboxCase):
         self.assertEqual(run.code, 1)
         self.assertIn("not a directory", run.err)
 
-    def test_invalid_presets_file_is_refused_cleanly(self):
+    # ---- settings destinations: symlinks and directories ----------------------
+
+    def assert_settings_dest_replaced(self, make_dest) -> None:
+        """A non-regular-file settings destination is refused, replaced by --force."""
+        self.add_env_preset()
+        live = self.live_settings()
+        live.unlink()
+        make_dest(live)
+        run = self.preset("install", "env", "--to", str(self.target), "--library-dir", str(self.lib))
+        self.assertEqual(run.code, 1)
+        self.assertIn("setting:", run.err)
+        self.assertTrue(live.is_symlink() or live.is_dir(), "destination survived refusal")
+        forced = self.preset("install", "env", "--to", str(self.target), "--force",
+                             "--library-dir", str(self.lib))
+        self.assertEqual(forced.code, 0, forced.err)
+        self.assertFalse(live.is_symlink())
+        self.assertTrue(live.is_file())
+        self.assertEqual(live.read_text(), '{"theme": "dark"}\n')
+
+    def test_settings_dest_dangling_symlink_is_refused_then_forced(self):
+        self.assert_settings_dest_replaced(
+            lambda live: os.symlink(str(self.tmp / "nowhere"), live)
+        )
+
+    def test_settings_dest_real_symlink_is_refused_then_forced(self):
+        foreign = self.tmp / "elsewhere.json"
+        foreign.write_text("{}")
+        self.assert_settings_dest_replaced(
+            lambda live: os.symlink(str(foreign), live)
+        )
+
+    def test_settings_dest_directory_is_refused_then_forced(self):
+        self.assert_settings_dest_replaced(lambda live: live.mkdir())
+
+    # ---- partial installs and malformed catalogs -------------------------------
+
+    def test_settings_failure_after_skills_records_partial_ledger(self):
+        self.add_env_preset()
+        # Make the settings destination's parent a regular file: the settings
+        # write fails after the skill was already installed.
+        live = self.live_settings()
+        live.unlink()
+        live.parent.rmdir()
+        live.parent.write_text("blocker")
+        run = self.preset("install", "env", "--to", str(self.target), "--library-dir", str(self.lib))
+        self.assertEqual(run.code, 1)
+        self.assertIn("Error:", run.err)
+        self.assertTrue((self.target / "alpha" / "SKILL.md").is_file())
+        installs = self.presets()[0]["installs"]
+        self.assertEqual(len(installs), 1)
+        self.assertEqual(installs[0]["skills_to"], str(self.target))
+        self.assertEqual(installs[0]["settings"], [])
+
+    def test_malformed_preset_installs_is_refused(self):
         self.save("alpha")
         self.preset("add", "frontend", "alpha", "--library-dir", str(self.lib))
-        (self.lib / "presets.json").write_text("{not json")
+        data = self.catalog()
+        data["presets"][0]["installs"] = "oops"
+        (self.lib / "catalog.json").write_text(json.dumps(data))
         run = self.preset("list", "--library-dir", str(self.lib))
         self.assertEqual(run.code, 1)
-        self.assertIn("invalid presets", run.err)
+        self.assertIn("invalid catalog", run.err)
+        self.assertIn("installs", run.err)
 
     def test_help(self):
         run = self.preset("--help")

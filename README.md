@@ -49,8 +49,7 @@ By default everything is stored under the XDG data directory:
 
 ```
 ${XDG_DATA_HOME:-~/.local/share}/skill-stash/
-├── catalog.json
-├── presets.json           named presets (skill and settings selections)
+├── catalog.json           saved items, presets and their install records
 ├── skills/<name>/...      saved skills
 └── config/<name>.json     saved settings files
 ```
@@ -148,13 +147,19 @@ lists every missing member and installs nothing.
   `.agents/skills`, … An existing `DIR/<name>` is refused unless `--force`.
 - Settings are copied back to the live path they were recorded from
   (`install_to`), creating parent directories. A settings file that came from
-  that very path refreshes in place; a file that came from somewhere else is
-  refused unless `--force`.
+  that very path refreshes in place; anything else already at that path — a
+  foreign file, a symlink, or a directory — is refused unless `--force`.
 
-Each install is recorded in `catalog.json` (tilde-abbreviated, like every
-recorded path), so `preset list` tells you where each preset is installed and
-which project or agent directory it landed in. Re-installing to the same
-location replaces that record instead of duplicating it.
+`--force` replaces whatever already exists at every destination (skill
+directories, live settings files, symlinks and directories alike).
+
+Preset definitions and their install records live together in
+`catalog.json` (paths tilde-abbreviated, like every recorded path), so
+`preset list` tells you where each preset is installed and which project or
+agent directory it landed in. Re-installing to the same location replaces
+that record instead of duplicating it. If a settings write fails after skills
+were installed, the ledger records what actually landed and the command exits
+non-zero.
 
 ## Limits of credential scanning
 

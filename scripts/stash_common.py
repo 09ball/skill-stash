@@ -124,6 +124,17 @@ def load_catalog(library: Path) -> dict:
         items = catalog.setdefault(key, [])
         if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
             raise CatalogError(f"invalid catalog {catalog_path}: {key!r} is not a list of objects")
+    for item in catalog["presets"]:
+        name = item.get("name")
+        if not isinstance(name, str):
+            raise CatalogError(f"invalid catalog {catalog_path}: preset without a name")
+        for key, kind in (("skills", str), ("settings", str), ("installs", dict)):
+            value = item.setdefault(key, [])
+            if not isinstance(value, list) or not all(isinstance(m, kind) for m in value):
+                raise CatalogError(
+                    f"invalid catalog {catalog_path}: preset {name!r} {key!r} "
+                    f"is not a list of {kind.__name__} items"
+                )
     return catalog
 
 
@@ -152,36 +163,3 @@ def write_catalog(library: Path, catalog: dict) -> None:
 def expand_home(recorded: str) -> Path:
     """Expand a tilde-abbreviated recorded path back to an absolute Path."""
     return Path(recorded).expanduser()
-
-
-def load_presets(library: Path) -> dict:
-    """presets.json: { "presets": [ {name, skills, settings} ] } (default: empty)."""
-    presets_path = library / "presets.json"
-    if not presets_path.exists():
-        presets: object = {}
-    else:
-        try:
-            presets = json.loads(presets_path.read_text())
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
-            raise CatalogError(f"invalid presets {presets_path}: {error}") from error
-    if not isinstance(presets, dict):
-        raise CatalogError(f"invalid presets {presets_path}: not a JSON object")
-    items = presets.setdefault("presets", [])
-    if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
-        raise CatalogError(f"invalid presets {presets_path}: 'presets' is not a list of objects")
-    for item in items:
-        name = item.get("name")
-        if not isinstance(name, str):
-            raise CatalogError(f"invalid presets {presets_path}: preset without a name")
-        for key in ("skills", "settings"):
-            value = item.setdefault(key, [])
-            if not isinstance(value, list) or not all(isinstance(m, str) for m in value):
-                raise CatalogError(
-                    f"invalid presets {presets_path}: {name!r} {key!r} is not a list of strings"
-                )
-    return presets
-
-
-def write_presets(library: Path, presets: dict) -> None:
-    text = json.dumps(presets, indent=2, sort_keys=True) + "\n"
-    write_private_file(library / "presets.json", text.encode("utf-8"))
