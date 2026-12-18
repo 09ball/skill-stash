@@ -13,6 +13,7 @@ from pathlib import Path
 PROJECT = Path(__file__).resolve().parents[1]
 SAVE_SKILL = PROJECT / "scripts" / "save-skill.py"
 IMPORT_SETTINGS = PROJECT / "scripts" / "import-settings.py"
+PRESET = PROJECT / "scripts" / "preset.py"
 LAUNCHER = PROJECT / "stash-skill"
 INSTALLER = PROJECT / "install-stash-skill"
 
@@ -80,6 +81,9 @@ class SandboxCase(unittest.TestCase):
 
     def import_settings(self, *args: str, **env: str | None) -> Result:
         return self.run_cmd([sys.executable, str(IMPORT_SETTINGS), *args], **env)
+
+    def preset(self, *args: str, **env: str | None) -> Result:
+        return self.run_cmd([sys.executable, str(PRESET), *args], **env)
 
     def make_skill(self, parent: Path, name: str = "demo-skill", body: str = "# Demo\n") -> Path:
         skill = parent / name
