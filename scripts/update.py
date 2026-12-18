@@ -1,0 +1,290 @@
+#!/usr/bin/env python3
+"""Check for and install updates of the stash-skill checkout (Git fast-forward only).
+
+The tool runs from a git checkout (the installed command is a symlink to its
+launcher), so updating means fast-forwarding that checkout to its upstream.
+
+  update --check    report whether the checkout is behind; change nothing
+  update            fast-forward the checkout to its upstream if it is behind
+  update --notify   (used by the launcher) print one cached "update available"
+                    line at most once a day on an interactive terminal
+
+It never switches branches, stashes, resets or discards anything: a dirty
+worktree, a diverged branch, or a branch with no upstream is reported and left
+alone. Set SKILL_STASH_UPDATE_CHECK=off to disable the automatic check.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.dont_write_bytecode = True  # never write .pyc files next to the scripts
+
+import stash_common as common  # noqa: E402
+
+CHECK_INTERVAL = 24 * 60 * 60
+FAILURE_INTERVAL = 60 * 60
+FETCH_TIMEOUT = 5
+PULL_TIMEOUT = 60
+NOTICE_PREFIX = "skill-stash:"
+DISABLE_VARIABLE = "SKILL_STASH_UPDATE_CHECK"
+
+
+def checkout_root() -> Path:
+    """The checkout this tool runs from (SKILL_STASH_ROOT is for tests)."""
+    override = os.environ.get("SKILL_STASH_ROOT")
+    if override:
+        return Path(os.path.abspath(Path(override).expanduser()))
+    return Path(__file__).resolve().parents[1]
+
+
+def git(root: Path, *args: str, timeout: float | None = None) -> subprocess.CompletedProcess | None:
+    """Run git in root without ever prompting; None when git failed to run."""
+    env = dict(os.environ)
+    env.update(GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="/bin/true", GIT_SSH_COMMAND="ssh -o BatchMode=yes")
+    try:
+        return subprocess.run(
+            ["git", "-C", str(root), *args],
+            capture_output=True, text=True, timeout=timeout, env=env,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def output(root: Path, *args: str) -> str | None:
+    done = git(root, *args)
+    if done is None or done.returncode != 0:
+        return None
+    return done.stdout.strip()
+
+
+def is_checkout(root: Path) -> bool:
+    """True when root itself is the top of a git work tree (not a folder inside one)."""
+    top = output(root, "rev-parse", "--show-toplevel")
+    try:
+        return top is not None and Path(top).resolve() == root.resolve()
+    except OSError:
+        return False
+
+
+def default_target(root: Path) -> str | None:
+    """origin's default branch, or origin/main / origin/master when it is unset."""
+    ref = output(root, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD")
+    if ref:
+        return ref
+    for name in ("origin/main", "origin/master"):
+        if output(root, "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}") is not None:
+            return name
+    return None
+
+
+def assess(root: Path) -> dict:
+    """Compare the current branch with its upstream (or origin's default branch)."""
+    branch = output(root, "symbolic-ref", "--short", "-q", "HEAD")
+    upstream = None
+    if branch:
+        upstream = output(root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
+    target = upstream or default_target(root)
+    has_target = target is not None and output(
+        root, "rev-parse", "--verify", "--quiet", f"{target}^{{commit}}"
+    ) is not None
+    behind = ahead = 0
+    if branch and has_target:
+        counts = output(root, "rev-list", "--left-right", "--count", f"HEAD...{target}")
+        if counts:
+            ahead, behind = (int(value) for value in counts.split())
+    return {
+        "branch": branch,
+        "upstream": upstream,
+        "target": target if has_target else None,
+        "behind": behind,
+        "ahead": ahead,
+    }
+
+
+def fetch(root: Path, timeout: float = FETCH_TIMEOUT) -> bool:
+    """Fetch the branch's remote (or origin) without prompting; False on any failure."""
+    remotes = (output(root, "remote") or "").split()
+    if not remotes:
+        return False
+    branch = output(root, "symbolic-ref", "--short", "-q", "HEAD")
+    remote = output(root, "config", f"branch.{branch}.remote") if branch else None
+    if remote not in remotes:
+        remote = "origin" if "origin" in remotes else remotes[0]
+    done = git(root, "fetch", "--quiet", remote, timeout=timeout)
+    return done is not None and done.returncode == 0
+
+
+def summarize(state: dict) -> str:
+    """One short sentence about the state, or '' when there is nothing to say."""
+    branch, target = state["branch"], state["target"]
+    behind, ahead = state["behind"], state["ahead"]
+    if target is None or behind == 0:
+        return ""
+    if state["upstream"] is None:
+        return f"{target} has {behind} commit(s) you do not have (branch {branch} has no upstream)."
+    if ahead:
+        return f"branch {branch} is {behind} commit(s) behind and {ahead} ahead of {target}; it will not be updated automatically."
+    return f"{behind} commit(s) behind {target} on branch {branch}; run 'stash-skill update'."
+
+
+# ---- the cached notice the launcher runs before every command -------------
+
+
+def cache_path() -> Path:
+    base = os.environ.get("XDG_CACHE_HOME", "")
+    root = Path(base) if base and os.path.isabs(base) else Path.home() / ".cache"
+    return root / common.APP_NAME / "update-check.json"
+
+
+def read_cache(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+        return {}
+    if (
+        not isinstance(data, dict)
+        or not isinstance(data.get("checked_at"), (int, float))
+        or not isinstance(data.get("ok"), bool)
+        or not isinstance(data.get("message"), str)
+    ):
+        return {}
+    return data
+
+
+def write_cache(path: Path, checked_at: float, ok: bool, message: str) -> None:
+    try:
+        common.write_private_file(
+            path, json.dumps({"checked_at": checked_at, "ok": ok, "message": message}).encode()
+        )
+    except OSError:
+        pass
+
+
+def notify() -> None:
+    """Print the update notice, checking the remote at most once a day."""
+    if os.environ.get(DISABLE_VARIABLE) == "off":
+        return
+    if not sys.stderr.isatty() and os.environ.get(DISABLE_VARIABLE) != "always":
+        return
+    path = cache_path()
+    cache = read_cache(path)
+    if cache and time.time() - cache["checked_at"] < (CHECK_INTERVAL if cache["ok"] else FAILURE_INTERVAL):
+        message = cache["message"]
+    else:
+        root = checkout_root()
+        message = ""
+        if is_checkout(root) and fetch(root):
+            message = summarize(assess(root))
+            write_cache(path, time.time(), True, message)
+        else:
+            write_cache(path, time.time(), False, "")
+    if message:
+        print(f"{NOTICE_PREFIX} {message}", file=sys.stderr)
+
+
+# ---- explicit check and update --------------------------------------------
+
+
+def report_state(state: dict) -> None:
+    message = summarize(state)
+    if message:
+        print(f"{NOTICE_PREFIX} {message}")
+    else:
+        extra = f" ({state['ahead']} commit(s) ahead)" if state["ahead"] else ""
+        print(f"{NOTICE_PREFIX} up to date: branch {state['branch']} at {state['target']}{extra}.")
+
+
+def describe(root: Path) -> int:
+    """Report whether an update is available; change nothing but remote refs."""
+    if not is_checkout(root):
+        print(f"{NOTICE_PREFIX} {root} is not a git checkout; there is nothing to update.")
+        return 0
+    fetch(root, timeout=30)
+    state = assess(root)
+    if state["branch"] is None:
+        print(f"{NOTICE_PREFIX} the checkout is on a detached HEAD; switch to a branch first.")
+        return 1
+    if state["target"] is None:
+        print(f"{NOTICE_PREFIX} branch {state['branch']} has no upstream and there is no origin default branch.")
+        return 0
+    report_state(state)
+    if state["upstream"] is None and state["behind"]:
+        print(f"  To update: git -C {root} switch {state['target'].split('/', 1)[-1]} && git -C {root} pull --ff-only")
+    return 0
+
+
+def update(root: Path) -> int:
+    """Fast-forward the checkout to its upstream when that is safe."""
+    if not is_checkout(root):
+        print(f"{NOTICE_PREFIX} {root} is not a git checkout; there is nothing to update.")
+        return 0
+    fetch(root, timeout=30)
+    state = assess(root)
+    if state["branch"] is None:
+        print(f"{NOTICE_PREFIX} the checkout is on a detached HEAD; switch to a branch first.")
+        return 1
+    if state["target"] is None:
+        print(f"{NOTICE_PREFIX} branch {state['branch']} has no upstream and there is no origin default branch.")
+        return 0
+    if state["behind"] == 0:
+        report_state(state)
+        print(f"{NOTICE_PREFIX} nothing to update.")
+        return 0
+    report_state(state)
+    if state["upstream"] is None:
+        print(f"{NOTICE_PREFIX} branch {state['branch']} has no upstream to pull from; not changing it.")
+        print(f"  Suggested: git -C {root} switch {state['target'].split('/', 1)[-1]} && git -C {root} pull --ff-only")
+        return 1
+    if state["ahead"]:
+        print(f"{NOTICE_PREFIX} branch {state['branch']} has local commits not on {state['target']}; not updating.")
+        print("  Rebase or merge it yourself when you are ready.")
+        return 1
+    dirty = output(root, "status", "--porcelain", "--untracked-files=no")
+    if dirty is None:
+        print(f"{NOTICE_PREFIX} could not read the working tree state.", file=sys.stderr)
+        return 1
+    if dirty:
+        print(f"{NOTICE_PREFIX} the working tree has uncommitted changes; commit or stash them first:")
+        for line in dirty.splitlines():
+            print(f"  {line}")
+        return 1
+    done = git(root, "pull", "--quiet", "--ff-only", timeout=PULL_TIMEOUT)
+    if done is None or done.returncode != 0:
+        detail = (done.stderr or done.stdout).strip() if done else "git did not run"
+        print(f"{NOTICE_PREFIX} fast-forward failed: {detail}", file=sys.stderr)
+        return 1
+    head = output(root, "log", "-1", "--oneline") or ""
+    print(f"{NOTICE_PREFIX} updated branch {state['branch']} to {state['target']}: {head}")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        prog="stash-skill update",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("--check", action="store_true", help="report whether an update is available; change nothing")
+    parser.add_argument("--notify", action="store_true", help="print the cached update notice (used by the launcher)")
+    args = parser.parse_args()
+    root = checkout_root()
+    try:
+        if args.notify:
+            notify()
+            return 0
+        if args.check:
+            return describe(root)
+        return update(root)
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

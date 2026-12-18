@@ -14,6 +14,7 @@ PROJECT = Path(__file__).resolve().parents[1]
 SAVE_SKILL = PROJECT / "scripts" / "save-skill.py"
 IMPORT_SETTINGS = PROJECT / "scripts" / "import-settings.py"
 PRESET = PROJECT / "scripts" / "preset.py"
+UPDATE = PROJECT / "scripts" / "update.py"
 LAUNCHER = PROJECT / "stash-skill"
 INSTALLER = PROJECT / "install-stash-skill"
 
