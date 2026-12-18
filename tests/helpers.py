@@ -16,6 +16,7 @@ IMPORT_SETTINGS = PROJECT / "scripts" / "import-settings.py"
 PRESET = PROJECT / "scripts" / "preset.py"
 UPDATE = PROJECT / "scripts" / "update.py"
 SETUP = PROJECT / "scripts" / "setup.py"
+LIBRARY = PROJECT / "scripts" / "library.py"
 LAUNCHER = PROJECT / "stash-skill"
 INSTALLER = PROJECT / "install-stash-skill"
 
@@ -89,6 +90,9 @@ class SandboxCase(unittest.TestCase):
 
     def preset(self, *args: str, **env: str | None) -> Result:
         return self.run_cmd([sys.executable, str(PRESET), *args], **env)
+
+    def library_cmd(self, *args: str, stdin: str | None = None, **env: str | None) -> Result:
+        return self.run_cmd([sys.executable, str(LIBRARY), *args], stdin=stdin, **env)
 
     def make_skill(self, parent: Path, name: str = "demo-skill", body: str = "# Demo\n") -> Path:
         skill = parent / name

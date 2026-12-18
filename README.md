@@ -124,7 +124,8 @@ refreshes it. Replacing a saved file that came from a *different* source needs
 `--force`. Settings are only copied into the library; live config files are
 never modified or installed. Pass the real file path, not a symlink to it.
 
-The launcher reserves `import-settings`, `preset` and `setup` as subcommands.
+The launcher reserves `import-settings`, `preset`, `setup`, `update`, `list`,
+`show` and `remove` as subcommands.
 If you have a skill folder literally named one of those, call
 `scripts/save-skill.py` directly or pass its path, e.g. `./preset`.
 
@@ -168,6 +169,29 @@ agent directory it landed in. Re-installing to the same location replaces
 that record instead of duplicating it. If a settings write fails after skills
 were installed, the ledger records what actually landed and the command exits
 non-zero.
+
+## Manage the library
+
+```sh
+stash-skill list                  # saved skills and settings with install locations
+stash-skill list zebra            # name match, or text inside a saved SKILL.md
+stash-skill list --kind setting --json
+stash-skill show my-skill         # the catalog record and SKILL.md (or the saved JSON)
+stash-skill remove my-skill       # asks first; installed copies are not touched
+```
+
+- `list` shows skills and settings in two groups. A query hides the groups it
+  found nothing in; settings match on name only, so saved config content is
+  never echoed by a search.
+- `show` prints the record (saved path, source, install location) and the
+  content. A name saved as both a skill and a setting needs `--kind skill` or
+  `--kind setting`.
+- `remove` asks for confirmation (`--yes` skips it, `--dry-run` only shows
+  what would happen). It refuses while a preset still references the item;
+  remove it from the preset first or pass `--force`. It deletes only inside
+  the library directory, never follows a symlink, and leaves installed copies
+  alone. If the saved files are already gone, it still cleans the catalog
+  entry.
 
 ## Update
 
