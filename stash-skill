@@ -6,6 +6,7 @@
 #   stash-skill preset [COMMAND] ...        manage and install presets
 #   stash-skill setup [OPTIONS] DIR         set up agent roles and models
 #   stash-skill update [--check]            update the tool's checkout
+#   stash-skill list|show|remove ...        manage what is already saved
 set -eu
 
 # Resolve symlinks so this launcher also works when installed on PATH.
@@ -47,6 +48,9 @@ case "${1:-}" in
   setup)
     shift
     exec python3 -B "$ROOT/scripts/setup.py" "$@"
+    ;;
+  list|show|remove)
+    exec python3 -B "$ROOT/scripts/library.py" "$@"
     ;;
 esac
 
