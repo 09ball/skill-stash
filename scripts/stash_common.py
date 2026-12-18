@@ -120,10 +120,21 @@ def load_catalog(library: Path) -> dict:
             raise CatalogError(f"invalid catalog {catalog_path}: {error}") from error
     if not isinstance(catalog, dict):
         raise CatalogError(f"invalid catalog {catalog_path}: not a JSON object")
-    for key in ("skills", "assets"):
+    for key in ("skills", "assets", "presets"):
         items = catalog.setdefault(key, [])
         if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
             raise CatalogError(f"invalid catalog {catalog_path}: {key!r} is not a list of objects")
+    for item in catalog["presets"]:
+        name = item.get("name")
+        if not isinstance(name, str):
+            raise CatalogError(f"invalid catalog {catalog_path}: preset without a name")
+        for key, kind in (("skills", str), ("settings", str), ("installs", dict)):
+            value = item.setdefault(key, [])
+            if not isinstance(value, list) or not all(isinstance(m, kind) for m in value):
+                raise CatalogError(
+                    f"invalid catalog {catalog_path}: preset {name!r} {key!r} "
+                    f"is not a list of {kind.__name__} items"
+                )
     return catalog
 
 
@@ -147,3 +158,8 @@ def write_private_file(path: Path, data: bytes, mode: int = 0o600) -> None:
 def write_catalog(library: Path, catalog: dict) -> None:
     text = json.dumps(catalog, indent=2, sort_keys=True) + "\n"
     write_private_file(library / "catalog.json", text.encode("utf-8"))
+
+
+def expand_home(recorded: str) -> Path:
+    """Expand a tilde-abbreviated recorded path back to an absolute Path."""
+    return Path(recorded).expanduser()

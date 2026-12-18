@@ -5,6 +5,9 @@
 into a library directory of your choice, and keeps a `catalog.json` that
 records where each item came from and where to reinstall it.
 
+**Presets** group saved skills and settings under a name and install them back
+into place with one command.
+
 This repository contains only the tool. It ships no skills, settings, or other
 assets: you supply what you want to save.
 
@@ -46,7 +49,7 @@ By default everything is stored under the XDG data directory:
 
 ```
 ${XDG_DATA_HOME:-~/.local/share}/skill-stash/
-├── catalog.json
+├── catalog.json           saved items, presets and their install records
 ├── skills/<name>/...      saved skills
 └── config/<name>.json     saved settings files
 ```
@@ -114,8 +117,50 @@ refreshes it. Replacing a saved file that came from a *different* source needs
 `--force`. Settings are only copied into the library; live config files are
 never modified or installed. Pass the real file path, not a symlink to it.
 
-If you have a skill folder literally named `import-settings`, call
-`scripts/save-skill.py` directly or pass it as `./import-settings`.
+The launcher reserves `import-settings` and `preset` as subcommands. If you
+have a skill folder literally named one of those, call `scripts/save-skill.py`
+directly or pass its path, e.g. `./preset`.
+
+## Presets
+
+A preset is a named selection of already-saved skills and settings files.
+Presets reference members by name — the library stays the source of truth —
+so a preset never goes stale when you re-save a member.
+
+```sh
+stash-skill preset add frontend my-skill css-helper --settings claude-global
+stash-skill preset list
+stash-skill preset show frontend
+stash-skill preset remove frontend --skill css-helper   # or, with no flags, the whole preset
+stash-skill preset install frontend --to ~/.claude/skills
+```
+
+Members must already be saved (`stash-skill my-skill`, `import-settings`);
+`preset add` refuses any name the library does not know.
+
+`preset install --to DIR` installs every member, checking **all of them before
+anything is written**: every member is resolved against the catalog, and every
+destination is checked for conflicts. If one member is missing, the command
+lists every missing member and installs nothing.
+
+- Skills are copied to `DIR/<name>/` (executable bits preserved). `DIR` is
+  whatever you pass — `~/.claude/skills`, `~/.agents/skills`, a project's
+  `.agents/skills`, … An existing `DIR/<name>` is refused unless `--force`.
+- Settings are copied back to the live path they were recorded from
+  (`install_to`), creating parent directories. A settings file that came from
+  that very path refreshes in place; anything else already at that path — a
+  foreign file, a symlink, or a directory — is refused unless `--force`.
+
+`--force` replaces whatever already exists at every destination (skill
+directories, live settings files, symlinks and directories alike).
+
+Preset definitions and their install records live together in
+`catalog.json` (paths tilde-abbreviated, like every recorded path), so
+`preset list` tells you where each preset is installed and which project or
+agent directory it landed in. Re-installing to the same location replaces
+that record instead of duplicating it. If a settings write fails after skills
+were installed, the ledger records what actually landed and the command exits
+non-zero.
 
 ## Limits of credential scanning
 
@@ -157,10 +202,11 @@ themselves.
 ## Layout
 
 ```
-stash-skill            launcher (resolves symlinks; also dispatches import-settings)
+stash-skill            launcher (resolves symlinks; dispatches subcommands)
 install-stash-skill    installer / uninstaller
 scripts/save-skill.py  skill saving
 scripts/import-settings.py  settings saving
+scripts/preset.py      preset management and installation
 scripts/stash_common.py     shared scanning, catalog and path helpers
 tests/                 unittest suite
 ```
