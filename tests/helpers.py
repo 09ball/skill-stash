@@ -14,6 +14,7 @@ PROJECT = Path(__file__).resolve().parents[1]
 SAVE_SKILL = PROJECT / "scripts" / "save-skill.py"
 IMPORT_SETTINGS = PROJECT / "scripts" / "import-settings.py"
 PRESET = PROJECT / "scripts" / "preset.py"
+SETUP = PROJECT / "scripts" / "setup.py"
 LAUNCHER = PROJECT / "stash-skill"
 INSTALLER = PROJECT / "install-stash-skill"
 
@@ -65,11 +66,14 @@ class SandboxCase(unittest.TestCase):
         assert str(self.tmp) in env.get("HOME", str(self.tmp)), "HOME must be a temp dir"
         return env
 
-    def run_cmd(self, argv: list[str], cwd: Path | None = None, **env: str | None) -> Result:
+    def run_cmd(
+        self, argv: list[str], cwd: Path | None = None, stdin: str | None = None, **env: str | None
+    ) -> Result:
         completed = subprocess.run(
             argv,
             cwd=str(cwd or self.cwd),
             env=self.env(**env),
+            input=stdin if stdin is not None else "",
             capture_output=True,
             text=True,
             timeout=60,

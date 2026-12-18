@@ -4,6 +4,7 @@
 #   stash-skill [OPTIONS] SKILL            save a skill (default command)
 #   stash-skill import-settings [OPTIONS]  save AI tool settings files
 #   stash-skill preset [COMMAND] ...        manage and install presets
+#   stash-skill setup [OPTIONS] DIR         set up agent roles and models
 set -eu
 
 # Resolve symlinks so this launcher also works when installed on PATH.
@@ -32,6 +33,10 @@ case "${1:-}" in
   preset)
     shift
     exec python3 -B "$ROOT/scripts/preset.py" "$@"
+    ;;
+  setup)
+    shift
+    exec python3 -B "$ROOT/scripts/setup.py" "$@"
     ;;
 esac
 
