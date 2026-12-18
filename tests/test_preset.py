@@ -410,8 +410,7 @@ class PresetTests(SandboxCase):
 
     def test_settings_failure_after_skills_records_partial_ledger(self):
         self.add_env_preset()
-        # Make the settings destination's parent a regular file: the settings
-        # write fails after the skill was already installed.
+        # A file parent fails the settings write after the skill lands.
         live = self.live_settings()
         live.unlink()
         live.parent.rmdir()

@@ -74,8 +74,7 @@ def record_install(catalog: dict, name: str, skills_to: str | None, settings: li
     installs = entry.setdefault("installs", [])
 
     if skills_to is not None:
-        # A partial re-install must not add a second record for a location that
-        # is already on the ledger. Keep the union of settings that landed.
+        # A partial re-install must not duplicate a location on the ledger.
         existing = next(
             (item for item in installs if item.get("skills_to") == skills_to), None
         )
@@ -87,8 +86,7 @@ def record_install(catalog: dict, name: str, skills_to: str | None, settings: li
         installs.append({"skills_to": skills_to, "settings": list(settings)})
         return
 
-    # Settings-only install: no skills destination to key on, so dedupe on the
-    # settings themselves.
+    # Settings-only installs have no skills destination to key on.
     key = tuple(settings)
     if not any(
         item.get("skills_to") is None and tuple(item.get("settings", [])) == key
@@ -99,8 +97,7 @@ def record_install(catalog: dict, name: str, skills_to: str | None, settings: li
 
 def copy_skill(source: Path, staging: Path) -> None:
     """Copy a saved skill directory into a staging directory (exec bits kept)."""
-    # os.walk() is silent on a missing directory; without this guard a deleted
-    # saved skill would be staged as an empty box and reported as installed.
+    # os.walk is silent on a missing dir; an empty skill must never be installed.
     if not source.is_dir() or not (source / "SKILL.md").is_file():
         raise ValueError(f"saved skill is missing or incomplete: {source}")
     for current, dirnames, filenames in os.walk(source):
@@ -126,9 +123,6 @@ def remove_existing(path: Path) -> None:
         path.unlink()
     else:
         shutil.rmtree(path)
-
-
-# ---------------------------------------------------------------- subcommands
 
 
 def cmd_add(args: argparse.Namespace) -> int:
@@ -198,13 +192,10 @@ def cmd_remove(args: argparse.Namespace) -> int:
             return 1
         entry["skills"] = [m for m in entry.get("skills", []) if m not in drop_skills]
         entry["settings"] = [m for m in entry.get("settings", []) if m not in drop_settings]
-    # No member flags, or the last member was removed: drop the whole preset.
     removed_whole = not (drop_skills or drop_settings) or (
         not entry.get("skills") and not entry.get("settings")
     )
     if removed_whole:
-        # No members left (or no member flags at all): drop the whole preset,
-        # install records included, in the same single catalog write.
         remove_entry(catalog, entry)
     try:
         common.write_catalog(library, catalog)
@@ -272,8 +263,7 @@ def cmd_install(args: argparse.Namespace) -> int:
     missing = [f"skill: {name}" for name in skills if name not in skill_records] + [
         f"setting: {name}" for name in settings if name not in asset_records
     ]
-    # A catalog record is not enough: its saved content may have been deleted.
-    # Check that too, so every problem is reported before anything is written.
+    # Saved content may be deleted while the catalog still lists the member.
     for name in skills:
         if name not in skill_records:
             continue
@@ -302,11 +292,8 @@ def cmd_install(args: argparse.Namespace) -> int:
         for name in settings
     }
 
-    # Collect every destination conflict before writing anything. lexists() so
-    # a dangling symlink counts too. With --force, whatever exists at a
-    # destination is replaced; without it, a settings file that came from this
-    # very path refreshes in place (like import-settings) and anything else
-    # is refused.
+    # lexists catches dangling symlinks. Without --force, only a settings file
+    # from its own recorded path may refresh in place; everything else refuses.
     conflicts: list[str] = []
     for name in skills:
         if not args.force and os.path.lexists(target / name):
@@ -325,8 +312,7 @@ def cmd_install(args: argparse.Namespace) -> int:
         )
         return 1
 
-    # Stage every skill next to the target first; rename only when all copies
-    # succeeded, so a copy failure leaves nothing half-installed.
+    # Stage all copies before any rename so a copy failure installs nothing.
     staged: list[tuple[str, Path]] = []
     try:
         if skills:
@@ -361,7 +347,6 @@ def cmd_install(args: argparse.Namespace) -> int:
         if box.exists():
             shutil.rmtree(box, ignore_errors=True)
 
-    # Settings go back to their recorded live paths.
     installed_settings: list[str] = []
     try:
         for name in settings:
@@ -377,8 +362,7 @@ def cmd_install(args: argparse.Namespace) -> int:
         if failure is None:
             failure = error
 
-    # Record whatever landed, even if a later step failed, so the ledger never
-    # silently omits a partially installed preset.
+    # Record what landed, even on a partial failure.
     if installed_skills or installed_settings:
         record_install(
             catalog,
