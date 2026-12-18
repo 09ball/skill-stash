@@ -1,0 +1,46 @@
+{
+  "roles": [
+    {
+      "id": "orchestrator",
+      "title": "Orchestrator",
+      "template": "agents/orchestrator.md",
+      "purpose": "Owns the conversation; clarifies, delegates and reports. Never edits files."
+    },
+    {
+      "id": "planner",
+      "title": "Planner",
+      "template": "agents/planner.md",
+      "purpose": "Turns a request into a milestone plan for the user to approve. Read-only."
+    },
+    {
+      "id": "build",
+      "title": "Builder",
+      "template": "agents/build.md",
+      "purpose": "Implements the approved plan and runs the project's checks. The only role that edits files."
+    },
+    {
+      "id": "reviewer",
+      "title": "Reviewer",
+      "template": "agents/reviewer.md",
+      "purpose": "Reviews the Builder's changes against the approved plan. Read-only."
+    },
+    {
+      "id": "deep-reviewer",
+      "title": "Deep reviewer",
+      "template": "agents/reviewer.md",
+      "purpose": "A slower, more thorough review, used only when the user asks for one. Read-only."
+    },
+    {
+      "id": "file-assistant",
+      "title": "File assistant",
+      "template": "agents/file-assistant.md",
+      "purpose": "Bounded search, reading and summarizing. No shell, no source edits."
+    },
+    {
+      "id": "git-worker",
+      "title": "Git worker",
+      "template": "agents/git-worker.md",
+      "purpose": "Branches, stages, commits, pushes and opens pull requests for reviewed work, asking before each step."
+    }
+  ]
+}
