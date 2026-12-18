@@ -169,6 +169,28 @@ that record instead of duplicating it. If a settings write fails after skills
 were installed, the ledger records what actually landed and the command exits
 non-zero.
 
+## Update
+
+The installed command is a symlink to the launcher in a git checkout, so
+updating means fast-forwarding that checkout:
+
+```sh
+stash-skill update --check   # is an update available?
+stash-skill update           # fast-forward to the upstream branch
+```
+
+`update` fetches, and only when the branch is behind its upstream, the
+worktree is clean and the branch has no local commits does it run
+`git pull --ff-only`. Otherwise it changes nothing and prints why (dirty
+worktree, diverged branch, no upstream, detached HEAD), with the command you
+can run yourself. It never switches branches, stashes, resets or discards
+anything.
+
+On an interactive terminal, the launcher also checks for updates at most once
+a day (cached in `${XDG_CACHE_HOME:-~/.cache}/skill-stash/update-check.json`,
+5 second timeout, silent when offline) and prints one line when your checkout
+is behind. Set `SKILL_STASH_UPDATE_CHECK=off` to disable that check.
+
 ## Set up agent roles for a project
 
 ```sh

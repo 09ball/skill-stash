@@ -5,6 +5,7 @@
 #   stash-skill import-settings [OPTIONS]  save AI tool settings files
 #   stash-skill preset [COMMAND] ...        manage and install presets
 #   stash-skill setup [OPTIONS] DIR         set up agent roles and models
+#   stash-skill update [--check]            update the tool's checkout
 set -eu
 
 # Resolve symlinks so this launcher also works when installed on PATH.
@@ -25,7 +26,16 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 127
 fi
 
+# One cached "update available" line at most once a day (interactive only).
+if [ "${1:-}" != "update" ]; then
+  python3 -B "$ROOT/scripts/update.py" --notify || true
+fi
+
 case "${1:-}" in
+  update)
+    shift
+    exec python3 -B "$ROOT/scripts/update.py" "$@"
+    ;;
   import-settings)
     shift
     exec python3 -B "$ROOT/scripts/import-settings.py" "$@"
