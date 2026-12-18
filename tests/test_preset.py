@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import stat
 import unittest
 
@@ -217,6 +218,14 @@ class PresetTests(SandboxCase):
         self.assertNotIn("skills_to", entry["installs"][0])
         self.assertEqual(entry["installs"][0]["settings"], ["~/.claude/settings.json"])
 
+    def test_settings_only_install_does_not_create_target(self):
+        self.save_settings()
+        self.preset("add", "env", "--settings", "claude-global", "--library-dir", str(self.lib))
+        run = self.preset("install", "env", "--to", str(self.target),
+                          "--library-dir", str(self.lib))
+        self.assertEqual(run.code, 0, run.err)
+        self.assertFalse(self.target.exists())
+
     def test_install_setting_from_a_different_source_needs_force(self):
         self.save_settings()
         catalog = self.catalog()
@@ -244,6 +253,29 @@ class PresetTests(SandboxCase):
         self.assertEqual(run.code, 1)
         self.assertIn("skill: gamma", run.err)
         self.assertIn("setting: gone", run.err)
+        self.assertFalse(self.target.exists())
+
+    def test_install_missing_skill_content_is_refused_before_writing(self):
+        self.save("alpha")
+        self.preset("add", "frontend", "alpha", "--library-dir", str(self.lib))
+        shutil.rmtree(self.lib / "skills" / "alpha")
+        run = self.preset("install", "frontend", "--to", str(self.target),
+                          "--library-dir", str(self.lib))
+        self.assertEqual(run.code, 1)
+        self.assertIn("alpha", run.err)
+        self.assertFalse(self.target.exists())
+        self.assertEqual(self.presets()[0]["installs"], [])
+
+    def test_install_lists_all_missing_skill_content(self):
+        self.save("alpha")
+        self.save("beta")
+        self.preset("add", "frontend", "alpha", "beta", "--library-dir", str(self.lib))
+        shutil.rmtree(self.lib / "skills" / "beta")
+        run = self.preset("install", "frontend", "--to", str(self.target),
+                          "--library-dir", str(self.lib))
+        self.assertEqual(run.code, 1)
+        self.assertIn("skill content: beta", run.err)
+        self.assertNotIn("skill content: alpha", run.err)
         self.assertFalse(self.target.exists())
 
     def test_install_skill_destination_exists_is_refused_then_forced(self):
@@ -284,6 +316,45 @@ class PresetTests(SandboxCase):
         installs = self.presets()[0]["installs"]
         self.assertEqual(len(installs), 1)
         self.assertEqual(installs[0]["skills_to"], str(self.target))
+        self.assertEqual(installs[0]["settings"], ["~/.claude/settings.json"])
+
+    def test_partial_reinstall_does_not_duplicate_ledger_entry(self):
+        self.add_env_preset()
+        full = self.preset("install", "env", "--to", str(self.target),
+                           "--library-dir", str(self.lib))
+        self.assertEqual(full.code, 0, full.err)
+
+        # Break the settings destination so the reinstall only lands skills.
+        live = self.live_settings()
+        live.unlink()
+        live.parent.rmdir()
+        live.parent.write_text("blocker")
+        partial = self.preset("install", "env", "--to", str(self.target), "--force",
+                              "--library-dir", str(self.lib))
+        self.assertEqual(partial.code, 1)
+        installs = self.presets()[0]["installs"]
+        self.assertEqual(len(installs), 1)
+        self.assertEqual(installs[0]["skills_to"], str(self.target))
+        self.assertEqual(installs[0]["settings"], ["~/.claude/settings.json"])
+
+    def test_partial_install_then_full_install_keeps_one_ledger_entry(self):
+        self.add_env_preset()
+        live = self.live_settings()
+        live.unlink()
+        live.parent.rmdir()
+        live.parent.write_text("blocker")
+        partial = self.preset("install", "env", "--to", str(self.target),
+                              "--library-dir", str(self.lib))
+        self.assertEqual(partial.code, 1)
+        self.assertEqual(self.presets()[0]["installs"][0]["settings"], [])
+
+        live.parent.unlink()
+        live.parent.mkdir(parents=True)
+        full = self.preset("install", "env", "--to", str(self.target), "--force",
+                           "--library-dir", str(self.lib))
+        self.assertEqual(full.code, 0, full.err)
+        installs = self.presets()[0]["installs"]
+        self.assertEqual(len(installs), 1)
         self.assertEqual(installs[0]["settings"], ["~/.claude/settings.json"])
 
     def test_install_unknown_preset(self):

@@ -117,8 +117,9 @@ refreshes it. Replacing a saved file that came from a *different* source needs
 `--force`. Settings are only copied into the library; live config files are
 never modified or installed. Pass the real file path, not a symlink to it.
 
-If you have a skill folder literally named `import-settings`, call
-`scripts/save-skill.py` directly or pass it as `./import-settings`.
+The launcher reserves `import-settings` and `preset` as subcommands. If you
+have a skill folder literally named one of those, call `scripts/save-skill.py`
+directly or pass its path, e.g. `./preset`.
 
 ## Presets
 

@@ -4,8 +4,10 @@
 A preset references members by catalog name; the library stays the source of
 truth. Preset definitions and their install records live together in
 catalog.json. `preset install` copies each saved skill into a target directory
-and each setting back to its recorded live path. Nothing is written unless
-every member resolved and every destination was free (or --force was given).
+and each setting back to its recorded live path. Before writing anything it
+checks that every member (and its saved content) resolved and every destination
+was free or --force was given. If a write still fails partway through, what
+already landed is recorded in the ledger and the command exits non-zero.
 """
 
 from __future__ import annotations
@@ -64,26 +66,43 @@ def print_installs(installs: list) -> None:
 
 
 def record_install(catalog: dict, name: str, skills_to: str | None, settings: list[str]) -> None:
-    """Record one install; re-installing the same location replaces its entry."""
+    """Record an install: one entry per skills location, settings merged in."""
     entry = find_preset(catalog, name)
     if entry is None:
         entry = {"name": name, "skills": [], "settings": [], "installs": []}
         catalog["presets"].append(entry)
     installs = entry.setdefault("installs", [])
-    key = (skills_to, tuple(settings))
-    installs[:] = [
-        install
-        for install in installs
-        if (install.get("skills_to"), tuple(install.get("settings", []))) != key
-    ]
-    install: dict = {"settings": list(settings)}
+
     if skills_to is not None:
-        install["skills_to"] = skills_to
-    installs.append(install)
+        # A partial re-install must not add a second record for a location that
+        # is already on the ledger. Keep the union of settings that landed.
+        existing = next(
+            (item for item in installs if item.get("skills_to") == skills_to), None
+        )
+        if existing is not None:
+            merged = list(existing.get("settings", []))
+            merged.extend(setting for setting in settings if setting not in merged)
+            existing["settings"] = merged
+            return
+        installs.append({"skills_to": skills_to, "settings": list(settings)})
+        return
+
+    # Settings-only install: no skills destination to key on, so dedupe on the
+    # settings themselves.
+    key = tuple(settings)
+    if not any(
+        item.get("skills_to") is None and tuple(item.get("settings", [])) == key
+        for item in installs
+    ):
+        installs.append({"settings": list(settings)})
 
 
 def copy_skill(source: Path, staging: Path) -> None:
     """Copy a saved skill directory into a staging directory (exec bits kept)."""
+    # os.walk() is silent on a missing directory; without this guard a deleted
+    # saved skill would be staged as an empty box and reported as installed.
+    if not source.is_dir() or not (source / "SKILL.md").is_file():
+        raise ValueError(f"saved skill is missing or incomplete: {source}")
     for current, dirnames, filenames in os.walk(source):
         here = Path(current)
         for dirname in dirnames:
@@ -253,6 +272,16 @@ def cmd_install(args: argparse.Namespace) -> int:
     missing = [f"skill: {name}" for name in skills if name not in skill_records] + [
         f"setting: {name}" for name in settings if name not in asset_records
     ]
+    # A catalog record is not enough: its saved content may have been deleted.
+    # Check that too, so every problem is reported before anything is written.
+    for name in skills:
+        if name not in skill_records:
+            continue
+        record = skill_records[name]
+        path = record.get("path")
+        source = library / path if isinstance(path, str) else None
+        if source is None or not source.is_dir() or not (source / "SKILL.md").is_file():
+            missing.append(f"skill content: {name}")
     if missing:
         print(
             "Refused: preset references members missing from the library:\n"
@@ -300,7 +329,8 @@ def cmd_install(args: argparse.Namespace) -> int:
     # succeeded, so a copy failure leaves nothing half-installed.
     staged: list[tuple[str, Path]] = []
     try:
-        target.mkdir(parents=True, exist_ok=True)
+        if skills:
+            target.mkdir(parents=True, exist_ok=True)
         for name in skills:
             source = library / skill_records[name]["path"]
             box = Path(tempfile.mkdtemp(prefix=f".{name}-", dir=target))
