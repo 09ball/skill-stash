@@ -8,8 +8,15 @@ records where each item came from and where to reinstall it.
 **Presets** group saved skills and settings under a name and install them back
 into place with one command.
 
-This repository contains only the tool. It ships no skills, settings, or other
-assets: you supply what you want to save.
+**Setup** prepares a project for working with a team of agent roles
+(orchestrator, planner, builder, reviewers, file assistant, Git worker): it
+asks for the project profile, then the model each role runs on, then writes
+the routing rules and one agent per role.
+
+This repository contains only the tool. It ships no skills or settings: you
+supply what you want to save. The only bundled content is the generic,
+project-neutral role templates `setup` renders, which you can replace with
+your own.
 
 Linux only. POSIX `sh` and Python 3 standard library; no other dependencies.
 
@@ -117,9 +124,9 @@ refreshes it. Replacing a saved file that came from a *different* source needs
 `--force`. Settings are only copied into the library; live config files are
 never modified or installed. Pass the real file path, not a symlink to it.
 
-The launcher reserves `import-settings` and `preset` as subcommands. If you
-have a skill folder literally named one of those, call `scripts/save-skill.py`
-directly or pass its path, e.g. `./preset`.
+The launcher reserves `import-settings`, `preset` and `setup` as subcommands.
+If you have a skill folder literally named one of those, call
+`scripts/save-skill.py` directly or pass its path, e.g. `./preset`.
 
 ## Presets
 
@@ -161,6 +168,83 @@ agent directory it landed in. Re-installing to the same location replaces
 that record instead of duplicating it. If a settings write fails after skills
 were installed, the ledger records what actually landed and the command exits
 non-zero.
+
+## Set up agent roles for a project
+
+```sh
+stash-skill setup ~/repos/my-app            # profile, then models, then install
+stash-skill setup . --models                # later: change only the models
+stash-skill setup . --detect                # print the profile and models as JSON
+```
+
+Setup runs in three steps:
+
+1. **Profile.** It detects what it can and offers it as the default: project
+   name, rules file (`AGENTS.md` or `CLAUDE.md`), main branch, branch naming
+   (from the prefixes your branches already use), commit style (from recent
+   history), checks to run (from `package.json`, a `Makefile`, `Cargo.toml`,
+   `go.mod`, `pyproject.toml` or a `tests/` folder), and safety rules. Press
+   Enter to keep a value or type a new one.
+2. **Models.** It asks for a `provider/model` (optionally `#variant`) for each
+   role. When `opencode models` works, type `?word` to search that list and a
+   number to pick; a model the list does not know needs confirming.
+3. **Install.** It lists what it will write and asks before writing:
+
+```
+.agents/setup.json                 the profile and each role's model
+.agents/routing.md                 routing rules, profile and role table
+.opencode/agents/<role>.md         one agent per role, on its model
+.opencode/commands/agent-setup.md  /agent-setup, to adjust it from a chat
+.opencode/opencode.json            routing.md added to instructions; default_agent
+                                   set to orchestrator if not already set (merged)
+CLAUDE.md                          an @.agents/routing.md import line (merged;
+                                   --no-claude to skip)
+```
+
+The roles and what they may do:
+
+| Role | Agent | May edit files | May change Git state |
+|---|---|---|---|
+| Orchestrator | `orchestrator` | no (by instruction) | no |
+| Planner | `planner` | plan notes only | no |
+| Builder | `build` | yes | no |
+| Reviewer, Deep reviewer | `reviewer`, `deep-reviewer` | no | no |
+| File assistant | `file-assistant` | `.md`/`.txt` docs only | no |
+| Git worker | `git-worker` | no | yes, asking you before every branch, stage, commit, push and `gh pr create` |
+
+The workflow in `routing.md` is planner → your approval → builder → reviewer →
+Git worker. The Git worker never force-pushes, amends, resets, rebases,
+cleans or deletes branches; it stages only the files it is given and refuses
+`git add -A`/`.`.
+
+Edit the generated files for the project as you like. Afterwards:
+
+- `--models` changes only the model choices: the role table between the
+  `<!-- roles:start -->` and `<!-- roles:end -->` markers in `routing.md`,
+  each agent's `model:` line, and `setup.json`. Your other edits stay.
+- Rerunning the full setup refuses to replace generated files that differ
+  from what it would write, and writes nothing; `--force` replaces them.
+
+For scripts and agents, `--yes` skips every question; each role then needs a
+model from `--model ROLE=MODEL` or an earlier `setup.json`, and `--set
+KEY=VALUE` sets profile values (`project_name`, `rules_file`, `main_branch`,
+`branch_convention`, `commit_convention`, `check_commands`, `safety_rules`):
+
+```sh
+stash-skill setup . --yes --set check_commands='`make test`' \
+  --model orchestrator=anthropic/claude-opus-5-5 --model build=provider/model#high ...
+```
+
+The templates live in `templates/` in this checkout. To use your own, put a
+file at the same relative path under `<library>/templates/` (for example
+`~/.local/share/skill-stash/templates/routing.md`); it replaces the built-in
+one. Templates use `{{PLACEHOLDER}}` names: the profile keys in upper case,
+`ROLE_TABLE`, `GIT_READ_ONLY_PERMISSIONS`, and in agent templates `ROLE_ID`,
+`ROLE_TITLE`, `ROLE_PURPOSE` and `ROLE_MODEL`. An unknown placeholder is
+refused. `templates/roles.json` lists the roles and which template each uses.
+
+The permission rules in the agent templates use OpenCode's agent permission
+format. They are a safety net, not a sandbox: review them for your setup.
 
 ## Limits of credential scanning
 
@@ -207,7 +291,9 @@ install-stash-skill    installer / uninstaller
 scripts/save-skill.py  skill saving
 scripts/import-settings.py  settings saving
 scripts/preset.py      preset management and installation
+scripts/setup.py       agent role setup for a project
 scripts/stash_common.py     shared scanning, catalog and path helpers
+templates/             role templates setup renders (routing, agents, command)
 tests/                 unittest suite
 ```
 
