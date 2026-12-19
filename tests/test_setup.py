@@ -346,6 +346,106 @@ class SetupTests(SandboxCase):
         self.assertIn("input ended", run.err)
         self.assertEqual(list(self.project.iterdir()), [])
 
+    # ---- global install ----------------------------------------------------
+
+    def global_cmd(self, *args: str, stdin: str | None = None):
+        return self.run_cmd(
+            [sys.executable, str(SETUP), "--global", "--library-dir", str(self.lib), *args],
+            stdin=stdin,
+        )
+
+    def global_setup(self, *extra: str, **overrides: str):
+        run = self.global_cmd("--yes", *model_args(**overrides), *extra)
+        self.assertEqual(run.code, 0, run.err + run.out)
+        return run
+
+    @property
+    def global_dir(self) -> Path:
+        return self.home / ".config" / "opencode"
+
+    @property
+    def state_dir(self) -> Path:
+        return self.global_dir / "agent-setup"
+
+    def global_config(self) -> dict:
+        return json.loads((self.global_dir / "opencode.json").read_text())
+
+    def test_global_installs_agents_command_routing_and_config(self):
+        self.global_setup()
+        for role in ROLES:
+            path = self.global_dir / "agents" / f"{role}.md"
+            self.assertTrue(path.is_file(), role)
+            self.assertEqual(frontmatter_model(path.read_text()), MODELS[role], role)
+        self.assertTrue((self.global_dir / "commands" / "agent-setup.md").is_file())
+        routing = (self.global_dir / "routing.md").read_text()
+        self.assertIn("Installed globally:", routing)
+        self.assertIn("| `build` | `prov/mid#high` |", routing)
+        self.assertNotIn("{{", routing)
+        config = self.global_config()
+        self.assertEqual(config["instructions"], ["~/.config/opencode/routing.md"])
+        self.assertEqual(config["default_agent"], "orchestrator")
+        state = json.loads((self.state_dir / ".agents" / "setup.json").read_text())
+        self.assertEqual(state["roles"], MODELS)
+        self.assertFalse((self.state_dir / "CLAUDE.md").exists())
+        self.assertFalse((self.global_dir / "CLAUDE.md").exists())
+
+    def test_global_keeps_existing_global_config(self):
+        self.global_dir.mkdir(parents=True)
+        existing = {
+            "mcp": {"servers": {"x": {"type": "local", "command": ["x"]}}},
+            "default_agent": "build",
+            "instructions": ["extra.md"],
+            "theme": "dark",
+        }
+        (self.global_dir / "opencode.json").write_text(json.dumps(existing))
+        run = self.global_setup()
+        config = self.global_config()
+        self.assertEqual(config["mcp"], existing["mcp"])
+        self.assertEqual(config["default_agent"], "build")
+        self.assertEqual(config["instructions"], ["extra.md", "~/.config/opencode/routing.md"])
+        self.assertEqual(config["theme"], "dark")
+        self.assertIn("default_agent stays 'build'", run.out)
+
+    def test_global_models_only_updates_agents_and_table(self):
+        self.global_setup()
+        run = self.global_cmd("--models", "--yes", "--model", "build=new/model#max")
+        self.assertEqual(run.code, 0, run.err + run.out)
+        self.assertEqual(
+            frontmatter_model((self.global_dir / "agents" / "build.md").read_text()), "new/model#max"
+        )
+        routing = (self.global_dir / "routing.md").read_text()
+        self.assertIn("| `build` | `new/model#max` |", routing)
+        self.assertNotIn("prov/mid#high", routing)
+        self.assertEqual(
+            frontmatter_model((self.global_dir / "agents" / "planner.md").read_text()),
+            MODELS["planner"],
+        )
+
+    def test_global_second_run_is_idempotent(self):
+        self.global_setup()
+        before = snapshot_tree(self.global_dir)
+        run = self.global_setup()
+        self.assertIn("Global config already has these agents", run.out)
+        self.assertEqual(snapshot_tree(self.global_dir), before)
+
+    def test_global_detect_writes_nothing(self):
+        run = self.global_cmd("--detect")
+        self.assertEqual(run.code, 0, run.err)
+        report = json.loads(run.out)
+        self.assertTrue(report["global"])
+        self.assertEqual(report["profile"]["project_name"], "this project")
+        self.assertFalse(self.global_dir.exists())
+
+    def test_global_refuses_a_project_directory(self):
+        run = self.global_cmd("--yes", str(self.project), *model_args())
+        self.assertEqual(run.code, 1)
+        self.assertIn("not both", run.err)
+
+    def test_project_is_required_without_global(self):
+        run = self.run_cmd([sys.executable, str(SETUP), "--yes", "--library-dir", str(self.lib)])
+        self.assertEqual(run.code, 1)
+        self.assertIn("project directory is required", run.err)
+
     # ---- launcher ----------------------------------------------------------
 
     def test_launcher_setup_subcommand(self):
