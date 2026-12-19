@@ -144,7 +144,7 @@ refreshes it. Replacing a saved file that came from a *different* source needs
 never modified or installed. Pass the real file path, not a symlink to it.
 
 The launcher reserves `import-settings`, `preset`, `setup`, `update`, `list`,
-`show`, `remove`, `doctor` and `sync` as subcommands.
+`show`, `remove`, `doctor`, `sync` and `completion` as subcommands.
 If you have a skill folder literally named one of those, call
 `scripts/save-skill.py` directly or pass its path, e.g. `./preset`.
 
@@ -213,6 +213,20 @@ stash-skill remove my-skill       # asks first; installed copies are not touched
   the library directory, never follows a symlink, and leaves installed copies
   alone. If the saved files are already gone, it still cleans the catalog
   entry.
+
+## Shell completion
+
+```sh
+# bash, in ~/.bashrc
+eval "$(stash-skill completion bash)"
+
+# zsh, in ~/.zshrc after compinit
+source <(stash-skill completion zsh)
+```
+
+Completes subcommands, `preset` commands, the common options, `--kind`
+values and directory arguments. The script is printed once and cached by your
+shell config, so it never slows startup down beyond the shell parsing it.
 
 ## Check the library
 
