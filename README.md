@@ -108,6 +108,25 @@ Behavior:
   - anything ending in `.key`, `.pem`, `.p12` or `.pfx`
 - The copy is staged and moved into place, so a refused skill saves nothing.
 
+## Save every installed skill at once
+
+```sh
+stash-skill sync --dry-run            # list what would be saved
+stash-skill sync                      # ask once, then save
+stash-skill sync --yes                # no question
+stash-skill sync --search-dir ~/team-skills
+```
+
+`sync` scans the usual skill locations (`.agents/skills`, `.claude/skills`,
+`.opencode/skills`, `.config/opencode/skills`, `skills`, under both the current
+directory and your home directory) plus any `--search-dir`. When the same
+skill name is installed in several places, the newest `SKILL.md` wins, exactly
+like `stash-skill <name>` lookup. Names already in the library are skipped.
+Each new skill is saved with the normal checks (credential scan, symlink
+refusal, staging) and its found location recorded as the install location. One
+refused skill is reported and the rest are still saved; the exit code is 1
+when any failed.
+
 ## Save settings files
 
 Name the JSON files you want to keep:
@@ -125,7 +144,7 @@ refreshes it. Replacing a saved file that came from a *different* source needs
 never modified or installed. Pass the real file path, not a symlink to it.
 
 The launcher reserves `import-settings`, `preset`, `setup`, `update`, `list`,
-`show`, `remove` and `doctor` as subcommands.
+`show`, `remove`, `doctor` and `sync` as subcommands.
 If you have a skill folder literally named one of those, call
 `scripts/save-skill.py` directly or pass its path, e.g. `./preset`.
 
