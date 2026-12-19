@@ -168,7 +168,9 @@ Members must already be saved (`stash-skill my-skill`, `import-settings`);
 `preset install --to DIR` installs every member, checking **all of them before
 anything is written**: every member is resolved against the catalog, and every
 destination is checked for conflicts. If one member is missing, the command
-lists every missing member and installs nothing.
+lists every missing member and installs nothing. Add `--dry-run` to see the
+same checks and every destination (marked when it would be replaced) without
+writing anything or recording the install.
 
 - Skills are copied to `DIR/<name>/` (executable bits preserved). `DIR` is
   whatever you pass — `~/.claude/skills`, `~/.agents/skills`, a project's
