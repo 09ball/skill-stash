@@ -47,7 +47,7 @@ _stash_skill() {
     preset)
       [ "$COMP_CWORD" -eq 2 ] && COMPREPLY=( $(compgen -W "$preset_commands" -- "$cur") ) ;;
     setup) COMPREPLY=( $(compgen -W "--global --models --roles-only --detect --set --model --yes --force --no-claude --library-dir" -- "$cur") $(compgen -d -- "$cur") ) ;;
-    update) COMPREPLY=( $(compgen -W "--check" -- "$cur") ) ;;
+    update) COMPREPLY=( $(compgen -W "--check --branch" -- "$cur") ) ;;
     list|show) COMPREPLY=( $(compgen -W "--kind --json --library-dir" -- "$cur") ) ;;
     remove) COMPREPLY=( $(compgen -W "--kind --force --yes --dry-run --library-dir" -- "$cur") ) ;;
     doctor) COMPREPLY=( $(compgen -W "--json --library-dir" -- "$cur") ) ;;
@@ -79,7 +79,7 @@ _stash_skill() {
   case $words[2] in
     preset)
       if (( CURRENT == 3 )); then _describe 'preset command' preset_commands; fi ;;
-    update) _values 'option' --check ;;
+    update) _values 'option' --check --branch ;;
     completion) _values 'shell' bash zsh ;;
     setup) _values 'option' --global --models --roles-only --detect --set --model --yes --force --no-claude --library-dir; _files ;;
     list|show) _values 'option' --kind --json --library-dir; _files ;;

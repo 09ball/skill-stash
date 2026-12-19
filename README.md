@@ -256,9 +256,16 @@ The installed command is a symlink to the launcher in a git checkout, so
 updating means fast-forwarding that checkout:
 
 ```sh
-stash-skill update --check   # is an update available?
-stash-skill update           # fast-forward to the upstream branch
+stash-skill update --check        # is an update available?
+stash-skill update                # fast-forward to the upstream branch
+stash-skill update --branch main   # fast-forward to origin/main instead
 ```
+
+`--branch NAME` compares with, and fast-forwards to, `origin/NAME` instead of
+the current branch's upstream. That is handy after a pull request merged and
+your feature branch no longer has an upstream: `update --branch main` moves it
+to main's tip when it is clean and strictly behind. It never switches branches,
+and an unknown name is refused with the remote branches it knows.
 
 `update` fetches, and only when the branch is behind its upstream, the
 worktree is clean and the branch has no local commits does it run

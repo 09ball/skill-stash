@@ -6,6 +6,8 @@ launcher), so updating means fast-forwarding that checkout to its upstream.
 
   update --check    report whether the checkout is behind; change nothing
   update            fast-forward the checkout to its upstream if it is behind
+  update --branch NAME
+                    fast-forward to origin/NAME instead (for a merged branch)
   update --notify   (used by the launcher) print one cached "update available"
                     line at most once a day on an interactive terminal
 
@@ -84,24 +86,35 @@ def default_target(root: Path) -> str | None:
     return None
 
 
-def assess(root: Path) -> dict:
-    """Compare the current branch with its upstream (or origin's default branch)."""
-    branch = output(root, "symbolic-ref", "--short", "-q", "HEAD")
+def named_target(root: Path, name: str, upstream: str | None) -> str:
+    """origin/NAME (or remote/NAME), accepting a name already written as remote/branch."""
+    remotes = (output(root, "remote") or "").split()
+    if any(name.startswith(f"{remote}/") for remote in remotes):
+        return name
+    remote = upstream.split("/", 1)[0] if upstream and "/" in upstream else "origin"
+    return f"{remote}/{name}"
+
+
+def assess(root: Path, branch: str | None = None) -> dict:
+    """Compare the current branch with its upstream, a named branch, or origin's default."""
+    current = output(root, "symbolic-ref", "--short", "-q", "HEAD")
     upstream = None
-    if branch:
+    if current:
         upstream = output(root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
-    target = upstream or default_target(root)
+    target = named_target(root, branch, upstream) if branch else upstream or default_target(root)
     has_target = target is not None and output(
         root, "rev-parse", "--verify", "--quiet", f"{target}^{{commit}}"
     ) is not None
     behind = ahead = 0
-    if branch and has_target:
+    if current and has_target:
         counts = output(root, "rev-list", "--left-right", "--count", f"HEAD...{target}")
         if counts:
             ahead, behind = (int(value) for value in counts.split())
     return {
-        "branch": branch,
+        "branch": current,
         "upstream": upstream,
+        "requested": branch,
+        "explicit": branch is not None,
         "target": target if has_target else None,
         "behind": behind,
         "ahead": ahead,
@@ -127,6 +140,10 @@ def summarize(state: dict) -> str:
     behind, ahead = state["behind"], state["ahead"]
     if target is None or behind == 0:
         return ""
+    if state.get("explicit"):
+        if ahead:
+            return f"branch {branch} is {behind} commit(s) behind and {ahead} ahead of {target}; it will not be updated automatically."
+        return f"{behind} commit(s) behind {target} on branch {branch}; run 'stash-skill update --branch {state['requested']}'."
     if state["upstream"] is None:
         return f"{target} has {behind} commit(s) you do not have (branch {branch} has no upstream)."
     if ahead:
@@ -201,44 +218,48 @@ def report_state(state: dict) -> None:
         print(f"{NOTICE_PREFIX} up to date: branch {state['branch']} at {state['target']}{extra}.")
 
 
-def describe(root: Path) -> int:
-    """Report whether an update is available; change nothing but remote refs."""
+def prepare(root: Path, branch: str | None) -> tuple[dict | None, int]:
+    """Fetch and assess; (None, exit code) after explaining why when there is nothing to act on."""
     if not is_checkout(root):
         print(f"{NOTICE_PREFIX} {root} is not a git checkout; there is nothing to update.")
-        return 0
+        return None, 0
     fetch(root, timeout=30)
-    state = assess(root)
+    state = assess(root, branch)
     if state["branch"] is None:
         print(f"{NOTICE_PREFIX} the checkout is on a detached HEAD; switch to a branch first.")
-        return 1
+        return None, 1
     if state["target"] is None:
+        if state["explicit"]:
+            available = (output(root, "for-each-ref", "--format=%(refname:short)", "refs/remotes") or "").splitlines()
+            print(f"{NOTICE_PREFIX} no remote branch {branch!r}; known: {', '.join(available) or 'none'}.")
+            return None, 1
         print(f"{NOTICE_PREFIX} branch {state['branch']} has no upstream and there is no origin default branch.")
-        return 0
+        return None, 0
+    return state, 0
+
+
+def describe(root: Path, branch: str | None = None) -> int:
+    """Report whether an update is available; change nothing but remote refs."""
+    state, code = prepare(root, branch)
+    if state is None:
+        return code
     report_state(state)
-    if state["upstream"] is None and state["behind"]:
+    if state["behind"] and state["upstream"] is None and not state["explicit"]:
         print(f"  To update: git -C {root} switch {state['target'].split('/', 1)[-1]} && git -C {root} pull --ff-only")
     return 0
 
 
-def update(root: Path) -> int:
-    """Fast-forward the checkout to its upstream when that is safe."""
-    if not is_checkout(root):
-        print(f"{NOTICE_PREFIX} {root} is not a git checkout; there is nothing to update.")
-        return 0
-    fetch(root, timeout=30)
-    state = assess(root)
-    if state["branch"] is None:
-        print(f"{NOTICE_PREFIX} the checkout is on a detached HEAD; switch to a branch first.")
-        return 1
-    if state["target"] is None:
-        print(f"{NOTICE_PREFIX} branch {state['branch']} has no upstream and there is no origin default branch.")
-        return 0
+def update(root: Path, branch: str | None = None) -> int:
+    """Fast-forward the checkout to its upstream or a named branch when that is safe."""
+    state, code = prepare(root, branch)
+    if state is None:
+        return code
     if state["behind"] == 0:
         report_state(state)
         print(f"{NOTICE_PREFIX} nothing to update.")
         return 0
     report_state(state)
-    if state["upstream"] is None:
+    if state["upstream"] is None and not state["explicit"]:
         print(f"{NOTICE_PREFIX} branch {state['branch']} has no upstream to pull from; not changing it.")
         print(f"  Suggested: git -C {root} switch {state['target'].split('/', 1)[-1]} && git -C {root} pull --ff-only")
         return 1
@@ -255,7 +276,10 @@ def update(root: Path) -> int:
         for line in dirty.splitlines():
             print(f"  {line}")
         return 1
-    done = git(root, "pull", "--quiet", "--ff-only", timeout=PULL_TIMEOUT)
+    if state["explicit"]:
+        done = git(root, "merge", "--quiet", "--ff-only", state["target"], timeout=PULL_TIMEOUT)
+    else:
+        done = git(root, "pull", "--quiet", "--ff-only", timeout=PULL_TIMEOUT)
     if done is None or done.returncode != 0:
         detail = (done.stderr or done.stdout).strip() if done else "git did not run"
         print(f"{NOTICE_PREFIX} fast-forward failed: {detail}", file=sys.stderr)
@@ -272,6 +296,8 @@ def main() -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--check", action="store_true", help="report whether an update is available; change nothing")
+    parser.add_argument("--branch", metavar="NAME",
+                        help="compare with and fast-forward to origin/NAME instead of the upstream")
     parser.add_argument("--notify", action="store_true", help="print the cached update notice (used by the launcher)")
     args = parser.parse_args()
     root = checkout_root()
@@ -280,8 +306,8 @@ def main() -> int:
             notify()
             return 0
         if args.check:
-            return describe(root)
-        return update(root)
+            return describe(root, args.branch)
+        return update(root, args.branch)
     except KeyboardInterrupt:
         return 130
 
