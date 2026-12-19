@@ -309,6 +309,10 @@ Edit the generated files for the project as you like. Afterwards:
 - `--models` changes only the model choices: the role table between the
   `<!-- roles:start -->` and `<!-- roles:end -->` markers in `routing.md`,
   each agent's `model:` line, and `setup.json`. Your other edits stay.
+- `--roles-only` adds a role that is in `roles.json` but not in this project's
+  setup yet: it asks for that role's model (or takes `--model ROLE=MODEL`),
+  writes its agent file, and extends the role table. Existing agents and models
+  are untouched. It works with `--global` too.
 - Rerunning the full setup refuses to replace generated files that differ
   from what it would write, and writes nothing; `--force` replaces them.
 

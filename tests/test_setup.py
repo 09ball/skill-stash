@@ -346,6 +346,65 @@ class SetupTests(SandboxCase):
         self.assertIn("input ended", run.err)
         self.assertEqual(list(self.project.iterdir()), [])
 
+    # ---- roles only --------------------------------------------------------
+
+    def drop_role(self, role: str) -> None:
+        """Make the project look like it was set up before role existed."""
+        state = self.setup_json()
+        state["roles"].pop(role)
+        (self.project / ".agents" / "setup.json").write_text(json.dumps(state, indent=2) + "\n")
+        (self.project / ".opencode" / "agents" / f"{role}.md").unlink()
+
+    def test_roles_only_adds_a_missing_role_and_keeps_the_rest(self):
+        self.full_setup()
+        build_before = self.read(".opencode/agents/build.md")
+        self.drop_role("git-worker")
+        run = self.setup_cmd("--roles-only", "--yes", "--model", "git-worker=other/worker")
+        self.assertEqual(run.code, 0, run.err + run.out)
+        self.assertEqual(frontmatter_model(self.read(".opencode/agents/git-worker.md")), "other/worker")
+        stored = self.setup_json()["roles"]
+        self.assertEqual(stored["git-worker"], "other/worker")
+        self.assertEqual(stored["build"], MODELS["build"])
+        self.assertEqual(self.read(".opencode/agents/build.md"), build_before)
+        self.assertIn("| `git-worker` | `other/worker` |", self.read(".agents/routing.md"))
+
+    def test_roles_only_with_nothing_missing(self):
+        self.full_setup()
+        before = snapshot_tree(self.project)
+        run = self.setup_cmd("--roles-only", "--yes")
+        self.assertEqual(run.code, 0, run.err)
+        self.assertIn("already set up", run.out)
+        self.assertEqual(snapshot_tree(self.project), before)
+
+    def test_roles_only_needs_an_existing_setup(self):
+        run = self.setup_cmd("--roles-only", "--yes", *model_args())
+        self.assertEqual(run.code, 1)
+        self.assertIn("run the full setup first", run.err)
+        self.assertEqual(list(self.project.iterdir()), [])
+
+    def test_roles_only_refuses_models_and_set(self):
+        self.full_setup()
+        for extra in (["--models"], ["--set", "project_name=x"]):
+            run = self.setup_cmd("--roles-only", "--yes", *extra)
+            self.assertEqual(run.code, 1, extra)
+            self.assertIn("cannot be combined", run.err)
+
+    def test_roles_only_without_a_model_for_the_new_role_refuses(self):
+        self.full_setup()
+        self.drop_role("git-worker")
+        run = self.setup_cmd("--roles-only", "--yes")
+        self.assertEqual(run.code, 1)
+        self.assertIn("git-worker", run.err)
+        self.assertFalse((self.project / ".opencode" / "agents" / "git-worker.md").exists())
+
+    def test_roles_only_interactive_asks_only_for_the_new_role(self):
+        self.full_setup()
+        self.drop_role("git-worker")
+        run = self.setup_cmd("--roles-only", stdin="other/cheap\ny\n", PATH=self.fake_opencode())
+        self.assertEqual(run.code, 0, run.err + run.out)
+        self.assertEqual(frontmatter_model(self.read(".opencode/agents/git-worker.md")), "other/cheap")
+        self.assertNotIn("Planner:", run.out)  # existing roles are not asked about
+
     # ---- global install ----------------------------------------------------
 
     def global_cmd(self, *args: str, stdin: str | None = None):

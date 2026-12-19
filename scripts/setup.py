@@ -15,6 +15,9 @@ Templates ship with the tool; a file at the same relative path under
 <library>/templates/ replaces the built-in one. Every destination is checked
 before anything is written. --models changes only the model choices: the role
 table in routing.md and each agent's `model:` line, keeping your other edits.
+--roles-only adds agent files for roles in roles.json that an existing setup
+lacks (asking one model question per new role) and extends the role table,
+leaving the existing roles and their agents untouched.
 
 With --global there is no project directory: the same files are generated in
 <config>/opencode/agent-setup (the XDG config directory, usually
@@ -533,6 +536,30 @@ def plan_full(args: argparse.Namespace, target: Path, library: Path, roles: list
     return generated
 
 
+def plan_roles_only(target: Path, library: Path, roles: list[dict], profile: dict[str, str],
+                    models: dict[str, str], extra: dict[str, str] | None = None) -> dict[Path, str]:
+    """Install agents for roles the project lacks; leave existing agents as they are."""
+    values = base_values(profile, roles, models, extra)
+    planned: dict[Path, str] = {SETUP_FILE: setup_document(profile, roles, models)}
+    for role in roles:
+        relative = AGENTS_DIR / f"{role['id']}.md"
+        if not os.path.lexists(target / relative):
+            planned[relative] = render_agent(library, role, values, models)
+    routing = target / ROUTING_FILE
+    text = read_text(routing) if os.path.lexists(routing) else None
+    if text is None:
+        planned[ROUTING_FILE] = render(template_text(library, "routing.md"), values, "routing.md")
+        return planned
+    start, end = text.find(TABLE_START), text.find(TABLE_END)
+    if start < 0 or end < start:
+        raise SetupError(
+            f"{ROUTING_FILE} has no role table markers ({TABLE_START} ... {TABLE_END}); "
+            "restore them or rerun the full setup with --force"
+        )
+    planned[ROUTING_FILE] = text[:start] + values["ROLE_TABLE"] + text[end + len(TABLE_END):]
+    return planned
+
+
 def plan_models(target: Path, library: Path, roles: list[dict], profile: dict[str, str],
                 models: dict[str, str], extra: dict[str, str] | None = None) -> dict[Path, str]:
     values = base_values(profile, roles, models, extra)
@@ -723,6 +750,12 @@ def run(args: argparse.Namespace) -> int:
         raise SetupError(f"no {SETUP_FILE} in {target}; run the full setup first")
     if args.models and sets:
         raise SetupError("--set changes the profile; it cannot be combined with --models")
+    if args.roles_only and args.models:
+        raise SetupError("--roles-only cannot be combined with --models")
+    if args.roles_only and sets:
+        raise SetupError("--set changes the profile; it cannot be combined with --roles-only")
+    if args.roles_only and existing is None:
+        raise SetupError(f"no {SETUP_FILE} in {target}; run the full setup first")
 
     profile = defaults
     models: dict[str, str] = {}
@@ -731,6 +764,11 @@ def run(args: argparse.Namespace) -> int:
         models.update({k: v for k, v in existing["roles"].items() if k in role_ids})
     profile.update(sets)
     models.update(chosen)
+    project_roles = existing["roles"] if existing is not None else {}
+    new_roles = [role for role in roles if role["id"] not in project_roles] if args.roles_only else []
+    if args.roles_only and not new_roles and not args.detect:
+        print(f"All roles from roles.json are already set up in {target}.")
+        return 0
 
     if args.detect:
         report = {
@@ -745,9 +783,12 @@ def run(args: argparse.Namespace) -> int:
 
     interactive = not args.yes
     if interactive:
-        if not args.models:
-            ask_profile(profile, set(sets))
-        ask_models(roles, models, set(chosen))
+        if args.roles_only:
+            ask_models(new_roles, models, set(chosen))
+        else:
+            if not args.models:
+                ask_profile(profile, set(sets))
+            ask_models(roles, models, set(chosen))
     missing = [role_id for role_id in role_ids if not models.get(role_id)]
     if missing:
         raise SetupError(
@@ -756,7 +797,9 @@ def run(args: argparse.Namespace) -> int:
         )
     check_values(profile, models)
 
-    if args.models:
+    if args.roles_only:
+        planned = plan_roles_only(target, library, roles, profile, models, extra)
+    elif args.models:
         planned = plan_models(target, library, roles, profile, models, extra)
     else:
         planned = plan_full(args, target, library, roles, profile, models, notes, extra,
@@ -814,6 +857,8 @@ def main() -> int:
                         help="install for every project in the OpenCode config directory instead of one project")
     parser.add_argument("--models", action="store_true",
                         help="only change the model for each role in an existing setup")
+    parser.add_argument("--roles-only", action="store_true",
+                        help="only add roles from roles.json that the project is missing")
     parser.add_argument("--detect", action="store_true",
                         help="print the detected profile and current models as JSON; write nothing")
     parser.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
