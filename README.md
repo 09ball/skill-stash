@@ -338,6 +338,13 @@ Edit the generated files for the project as you like. Afterwards:
   are untouched. It works with `--global` too.
 - Rerunning the full setup refuses to replace generated files that differ
   from what it would write, and writes nothing; `--force` replaces them.
+- `--save NAME` stores the profile and models in `<library>/setups/NAME.json`
+  (with an entry in `catalog.json`), and `--from NAME` starts from a stored
+  one, for example `stash-skill setup ~/other --from my-stack`. `--from` only
+  seeds the values (`--set` and `--model` still win), then the usual setup
+  runs: files are re-rendered from the current templates, so a saved setup
+  never restores stale agents. An existing name needs `--force` to be
+  overwritten.
 
 For scripts and agents, `--yes` skips every question; each role then needs a
 model from `--model ROLE=MODEL` or an earlier `setup.json`, and `--set

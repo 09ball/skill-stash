@@ -46,7 +46,7 @@ _stash_skill() {
   case "${COMP_WORDS[1]}" in
     preset)
       [ "$COMP_CWORD" -eq 2 ] && COMPREPLY=( $(compgen -W "$preset_commands" -- "$cur") ) ;;
-    setup) COMPREPLY=( $(compgen -W "--global --models --roles-only --detect --set --model --yes --force --no-claude --library-dir" -- "$cur") $(compgen -d -- "$cur") ) ;;
+    setup) COMPREPLY=( $(compgen -W "--global --models --roles-only --detect --set --model --yes --force --no-claude --save --from --library-dir" -- "$cur") $(compgen -d -- "$cur") ) ;;
     update) COMPREPLY=( $(compgen -W "--check --branch" -- "$cur") ) ;;
     list|show) COMPREPLY=( $(compgen -W "--kind --json --library-dir" -- "$cur") ) ;;
     remove) COMPREPLY=( $(compgen -W "--kind --force --yes --dry-run --library-dir" -- "$cur") ) ;;
@@ -81,7 +81,7 @@ _stash_skill() {
       if (( CURRENT == 3 )); then _describe 'preset command' preset_commands; fi ;;
     update) _values 'option' --check --branch ;;
     completion) _values 'shell' bash zsh ;;
-    setup) _values 'option' --global --models --roles-only --detect --set --model --yes --force --no-claude --library-dir; _files ;;
+    setup) _values 'option' --global --models --roles-only --detect --set --model --yes --force --no-claude --save --from --library-dir; _files ;;
     list|show) _values 'option' --kind --json --library-dir; _files ;;
     remove) _values 'option' --kind --force --yes --dry-run --library-dir; _files ;;
     doctor) _values 'option' --json --library-dir; _files ;;

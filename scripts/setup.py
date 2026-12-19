@@ -17,7 +17,10 @@ before anything is written. --models changes only the model choices: the role
 table in routing.md and each agent's `model:` line, keeping your other edits.
 --roles-only adds agent files for roles in roles.json that an existing setup
 lacks (asking one model question per new role) and extends the role table,
-leaving the existing roles and their agents untouched.
+leaving the existing roles and their agents untouched. --save NAME stores the
+profile and models in <library>/setups/NAME.json (with a catalog entry), and
+--from NAME starts from a stored one, re-rendering the files from the current
+templates.
 
 With --global there is no project directory: the same files are generated in
 <config>/opencode/agent-setup (the XDG config directory, usually
@@ -295,6 +298,18 @@ def detect_profile(target: Path) -> dict[str, str]:
 # ---- existing setup and arguments -----------------------------------------
 
 
+def validate_setup(data: object, where: str) -> dict:
+    if not (
+        isinstance(data, dict)
+        and isinstance(data.get("profile"), dict)
+        and isinstance(data.get("roles"), dict)
+        and all(isinstance(v, str) for v in data["profile"].values())
+        and all(isinstance(v, str) for v in data["roles"].values())
+    ):
+        raise SetupError(f"invalid {where}: expected profile and roles objects of strings")
+    return data
+
+
 def load_setup(target: Path) -> dict | None:
     path = target / SETUP_FILE
     if not os.path.lexists(path):
@@ -303,15 +318,44 @@ def load_setup(target: Path) -> dict | None:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise SetupError(f"invalid {SETUP_FILE}: {error}") from error
-    if not (
-        isinstance(data, dict)
-        and isinstance(data.get("profile"), dict)
-        and isinstance(data.get("roles"), dict)
-        and all(isinstance(v, str) for v in data["profile"].values())
-        and all(isinstance(v, str) for v in data["roles"].values())
-    ):
-        raise SetupError(f"invalid {SETUP_FILE}: expected profile and roles objects of strings")
-    return data
+    return validate_setup(data, str(SETUP_FILE))
+
+
+def saved_setup_path(library: Path, name: str) -> Path:
+    if not common.SAFE_NAME.fullmatch(name):
+        raise SetupError(f"setup name must match [a-z0-9][a-z0-9._-]*: {name!r}")
+    return library / "setups" / f"{name}.json"
+
+
+def load_saved_setup(library: Path, name: str) -> dict:
+    path = saved_setup_path(library, name)
+    if not path.is_file():
+        saved = sorted(p.stem for p in (library / "setups").glob("*.json")) if (library / "setups").is_dir() else []
+        hint = f"; saved setups: {', '.join(saved)}" if saved else ""
+        raise SetupError(f"no saved setup named {name!r}{hint}")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise SetupError(f"invalid saved setup {path}: {error}") from error
+    return validate_setup(data, str(path))
+
+
+def save_setup(library: Path, name: str, document: dict, force: bool) -> Path:
+    path = saved_setup_path(library, name)
+    if path.exists() and not force:
+        raise SetupError(f"a saved setup named {name!r} already exists (--force overwrites it)")
+    try:
+        common.write_private_file(path, (json.dumps(document, indent=2) + "\n").encode("utf-8"))
+        catalog = common.load_catalog(library)
+        setups = catalog.setdefault("setups", [])
+        if not isinstance(setups, list):
+            raise common.CatalogError("catalog 'setups' is not a list")
+        setups[:] = [item for item in setups if not (isinstance(item, dict) and item.get("name") == name)]
+        setups.append({"name": name, "path": str(path.relative_to(library))})
+        common.write_catalog(library, catalog)
+    except (OSError, common.CatalogError) as error:
+        raise SetupError(f"could not save the setup: {error}") from error
+    return path
 
 
 def parse_pairs(items: list[str], flag: str, allowed: list[str]) -> dict[str, str]:
@@ -435,13 +479,16 @@ def read_text(path: Path) -> str | None:
         return None
 
 
-def setup_document(profile: dict[str, str], roles: list[dict], models: dict[str, str]) -> str:
-    document = {
+def setup_record(profile: dict[str, str], roles: list[dict], models: dict[str, str]) -> dict:
+    return {
         "version": SETUP_VERSION,
         "profile": {key: profile[key] for key in PROFILE_KEYS},
         "roles": {role["id"]: models[role["id"]] for role in roles},
     }
-    return json.dumps(document, indent=2) + "\n"
+
+
+def setup_document(profile: dict[str, str], roles: list[dict], models: dict[str, str]) -> str:
+    return json.dumps(setup_record(profile, roles, models), indent=2) + "\n"
 
 
 def render_agent(library: Path, role: dict, values: dict[str, str], models: dict[str, str]) -> str:
@@ -742,7 +789,10 @@ def run(args: argparse.Namespace) -> int:
             raise SetupError(f"project directory not found: {target}")
         defaults = detect_profile(target)
 
+    if args.detect and (args.save or args.from_setup):
+        raise SetupError("--detect writes nothing; it cannot be combined with --save or --from")
     existing = load_setup(target)
+    from_document = load_saved_setup(library, args.from_setup) if args.from_setup else None
     sets = parse_pairs(args.set, "--set", PROFILE_KEYS)
     chosen = parse_pairs(args.model, "--model", role_ids)
 
@@ -762,6 +812,9 @@ def run(args: argparse.Namespace) -> int:
     if existing is not None:
         profile.update({k: v for k, v in existing["profile"].items() if k in PROFILE_KEYS})
         models.update({k: v for k, v in existing["roles"].items() if k in role_ids})
+    if from_document is not None:
+        profile.update({k: v for k, v in from_document["profile"].items() if k in PROFILE_KEYS})
+        models.update({k: v for k, v in from_document["roles"].items() if k in role_ids})
     profile.update(sets)
     models.update(chosen)
     project_roles = existing["roles"] if existing is not None else {}
@@ -808,41 +861,39 @@ def run(args: argparse.Namespace) -> int:
 
     if interactive:
         print("Step 3 of 3: install.")
-    if args.global_install and not changes:
-        for note in notes:
-            print(f"Note: {note}")
-        return install_global(global_dir, target, roles, notes)
-    if not changes:
+    if changes:
+        for relative in changes:
+            verb = "update" if os.path.lexists(target / relative) else "create"
+            print(f"  {verb} {relative}")
+        if interactive and ask("Write these files? [y/N] ").strip().lower() != "y":
+            raise Aborted("nothing was written")
+
+        written: list[Path] = []
+        try:
+            for relative, text in changes.items():
+                path = target / relative
+                if path.is_symlink():
+                    path.unlink()
+                common.write_private_file(path, text.encode("utf-8"), 0o644)
+                written.append(relative)
+        except OSError as error:
+            for relative in written:
+                print(f"Wrote {relative}")
+            print(f"Error: {error}", file=sys.stderr)
+            return 1
+        print(f"Wrote {len(written)} files in {target}")
+    elif not args.global_install:
         print(f"Already up to date: {target}")
-        for note in notes:
-            print(f"Note: {note}")
-        return 0
-    for relative in changes:
-        verb = "update" if os.path.lexists(target / relative) else "create"
-        print(f"  {verb} {relative}")
-    if interactive and ask("Write these files? [y/N] ").strip().lower() != "y":
-        raise Aborted("nothing was written")
-
-    written: list[Path] = []
-    try:
-        for relative, text in changes.items():
-            path = target / relative
-            if path.is_symlink():
-                path.unlink()
-            common.write_private_file(path, text.encode("utf-8"), 0o644)
-            written.append(relative)
-    except OSError as error:
-        for relative in written:
-            print(f"Wrote {relative}")
-        print(f"Error: {error}", file=sys.stderr)
-        return 1
-
-    print(f"Wrote {len(written)} files in {target}")
     for note in notes:
         print(f"Note: {note}")
+
+    if args.save:
+        path = save_setup(library, args.save, setup_record(profile, roles, models), args.force)
+        print(f"Saved setup {args.save!r} in {common.tilde(path)}.")
     if args.global_install:
         return install_global(global_dir, target, roles, notes)
-    print("Restart OpenCode in that project so it loads the new agents.")
+    if changes:
+        print("Restart OpenCode in that project so it loads the new agents.")
     return 0
 
 
@@ -871,6 +922,10 @@ def main() -> int:
                         help="replace generated files that already exist and differ")
     parser.add_argument("--no-claude", action="store_true",
                         help="do not add the routing import to CLAUDE.md")
+    parser.add_argument("--save", metavar="NAME",
+                        help="also save this project's profile and models in the library")
+    parser.add_argument("--from", dest="from_setup", metavar="NAME",
+                        help="start from a saved setup's profile and models")
     common.add_library_argument(parser)
     args = parser.parse_args()
     try:

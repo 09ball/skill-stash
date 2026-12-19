@@ -346,6 +346,60 @@ class SetupTests(SandboxCase):
         self.assertIn("input ended", run.err)
         self.assertEqual(list(self.project.iterdir()), [])
 
+    # ---- saved setups ------------------------------------------------------
+
+    def saved_setup(self, name: str = "stack") -> dict:
+        return json.loads((self.lib / "setups" / f"{name}.json").read_text())
+
+    def test_save_and_apply_a_saved_setup(self):
+        self.full_setup("--save", "stack")
+        self.assertTrue((self.lib / "setups" / "stack.json").is_file())
+        catalog = json.loads((self.lib / "catalog.json").read_text())
+        self.assertEqual(catalog["setups"][0]["name"], "stack")
+
+        other = self.tmp / "other"
+        other.mkdir()
+        run = self.run_cmd([sys.executable, str(SETUP), str(other), "--from", "stack",
+                            "--yes", "--library-dir", str(self.lib)])
+        self.assertEqual(run.code, 0, run.err + run.out)
+        stored = json.loads((other / ".agents" / "setup.json").read_text())
+        self.assertEqual(stored["roles"], MODELS)
+        self.assertEqual(stored["profile"], self.saved_setup()["profile"])
+        agent = (other / ".opencode" / "agents" / "build.md").read_text()
+        self.assertEqual(frontmatter_model(agent), MODELS["build"])
+
+    def test_from_unknown_setup_is_refused_and_lists_saved_ones(self):
+        self.full_setup("--save", "stack")
+        other = self.tmp / "other"
+        other.mkdir()
+        run = self.run_cmd([sys.executable, str(SETUP), str(other), "--from", "nope",
+                            "--yes", "--library-dir", str(self.lib)])
+        self.assertEqual(run.code, 1)
+        self.assertIn("no saved setup named 'nope'", run.err)
+        self.assertIn("stack", run.err)
+        self.assertEqual(list(other.iterdir()), [])
+
+    def test_save_refuses_an_existing_name_without_force(self):
+        self.full_setup("--save", "stack")
+        run = self.setup_cmd("--save", "stack", "--yes")
+        self.assertEqual(run.code, 1)
+        self.assertIn("already exists", run.err)
+        forced = self.setup_cmd("--save", "stack", "--yes", "--force")
+        self.assertEqual(forced.code, 0, forced.err + forced.out)
+
+    def test_save_name_must_be_safe(self):
+        self.full_setup()
+        run = self.setup_cmd("--save", "Bad Name", "--yes")
+        self.assertEqual(run.code, 1)
+        self.assertIn("setup name must match", run.err)
+
+    def test_detect_cannot_save_or_load(self):
+        for extra in (["--save", "x"], ["--from", "x"]):
+            with self.subTest(extra=extra):
+                run = self.setup_cmd("--detect", *extra)
+                self.assertEqual(run.code, 1)
+                self.assertIn("--detect", run.err)
+
     # ---- roles only --------------------------------------------------------
 
     def drop_role(self, role: str) -> None:
