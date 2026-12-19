@@ -312,6 +312,19 @@ def cmd_install(args: argparse.Namespace) -> int:
         )
         return 1
 
+    if args.dry_run:
+        print(f"Would install preset {args.name!r} (nothing is written):")
+        if skills:
+            print(f"  skills into {target}:")
+            for name in skills:
+                marker = " (replaces existing)" if os.path.lexists(target / name) else ""
+                print(f"    {name}{marker}")
+        for name, dest in setting_dests.items():
+            marker = " (replaces existing)" if os.path.lexists(dest) else ""
+            print(f"  setting {name} -> {dest}{marker}")
+        print("  and record the install in the catalog")
+        return 0
+
     # Stage all copies before any rename so a copy failure installs nothing.
     staged: list[tuple[str, Path]] = []
     try:
@@ -424,6 +437,8 @@ def main() -> int:
     install.add_argument("name", help="preset name to install")
     install.add_argument("--to", required=True, metavar="DIR",
                           help="directory to install skills into (e.g. ~/.claude/skills)")
+    install.add_argument("--dry-run", action="store_true",
+                          help="show what would be installed where, then stop")
     install.add_argument("--force", action="store_true",
                           help="replace whatever already exists at every destination")
     common.add_library_argument(install)
