@@ -9,6 +9,7 @@
 #   stash-skill list|show|remove ...        manage what is already saved
 #   stash-skill doctor                     check the library and installation
 #   stash-skill sync                       save every installed skill
+#   stash-skill completion bash|zsh        print a shell completion script
 set -eu
 
 # Resolve symlinks so this launcher also works when installed on PATH.
@@ -61,6 +62,10 @@ case "${1:-}" in
   sync)
     shift
     exec python3 -B "$ROOT/scripts/sync.py" "$@"
+    ;;
+  completion)
+    shift
+    exec python3 -B "$ROOT/scripts/completion.py" "$@"
     ;;
 esac
 
