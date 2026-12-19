@@ -307,12 +307,34 @@ The templates live in `templates/` in this checkout. To use your own, put a
 file at the same relative path under `<library>/templates/` (for example
 `~/.local/share/skill-stash/templates/routing.md`); it replaces the built-in
 one. Templates use `{{PLACEHOLDER}}` names: the profile keys in upper case,
-`ROLE_TABLE`, `GIT_READ_ONLY_PERMISSIONS`, and in agent templates `ROLE_ID`,
+`ROLE_TABLE`, `GIT_READ_ONLY_PERMISSIONS`, `ROUTING_INTRO`, and in agent templates `ROLE_ID`,
 `ROLE_TITLE`, `ROLE_PURPOSE` and `ROLE_MODEL`. An unknown placeholder is
 refused. `templates/roles.json` lists the roles and which template each uses.
 
 The permission rules in the agent templates use OpenCode's agent permission
 format. They are a safety net, not a sandbox: review them for your setup.
+
+## Install the agent setup globally
+
+```sh
+stash-skill setup --global              # profile, models, then install
+stash-skill setup --global --models     # later: change only the models
+stash-skill setup --global --detect     # print the profile and models as JSON
+```
+
+`--global` (no project directory) installs the team once for every project:
+
+- The same generated files live in
+  `${XDG_CONFIG_HOME:-~/.config}/opencode/agent-setup`, so `--models` keeps
+  working there.
+- They are installed as `agents/<role>.md`, `commands/agent-setup.md` and
+  `routing.md` in `${XDG_CONFIG_HOME:-~/.config}/opencode`.
+- `routing.md` is added to `instructions` in that directory's
+  `opencode.json`. Everything else in the config is kept; `default_agent`
+  becomes `orchestrator` only when it is unset.
+- No `CLAUDE.md` is written, and the profile values default to neutral ones
+  ("this project", the repository's default branch, the project's own
+  checks).
 
 ## Limits of credential scanning
 

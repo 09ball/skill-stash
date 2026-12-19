@@ -15,6 +15,13 @@ Templates ship with the tool; a file at the same relative path under
 <library>/templates/ replaces the built-in one. Every destination is checked
 before anything is written. --models changes only the model choices: the role
 table in routing.md and each agent's `model:` line, keeping your other edits.
+
+With --global there is no project directory: the same files are generated in
+<config>/opencode/agent-setup (the XDG config directory, usually
+~/.config) and then installed for every project: agents in
+<config>/opencode/agents/, the command in commands/, routing.md next to
+opencode.json, and an instructions entry merged into opencode.json (all other
+settings are kept; default_agent becomes orchestrator only when it is unset).
 """
 
 from __future__ import annotations
@@ -161,10 +168,18 @@ def role_table(roles: list[dict], models: dict[str, str]) -> str:
     return "\n".join(rows)
 
 
-def base_values(profile: dict[str, str], roles: list[dict], models: dict[str, str]) -> dict[str, str]:
+def base_values(profile: dict[str, str], roles: list[dict], models: dict[str, str],
+                extra: dict[str, str] | None = None) -> dict[str, str]:
     values = {key.upper(): value for key, value in profile.items()}
     values["ROLE_TABLE"] = role_table(roles, models)
     values["GIT_READ_ONLY_PERMISSIONS"] = git_read_only_permissions()
+    values["ROUTING_INTRO"] = (
+        "Read by OpenCode (listed in `.opencode/opencode.json` → `instructions`) and by "
+        "Claude Code\n(imported from `CLAUDE.md`). The project rules in "
+        f"`{profile.get('rules_file', 'AGENTS.md')}` and the safety rules below take "
+        "precedence over everything\nhere."
+    )
+    values.update(extra or {})
     return values
 
 
@@ -482,8 +497,10 @@ def plan_claude_import(target: Path, notes: list[str]) -> str | None:
 
 
 def plan_full(args: argparse.Namespace, target: Path, library: Path, roles: list[dict],
-              profile: dict[str, str], models: dict[str, str], notes: list[str]) -> dict[Path, str]:
-    values = base_values(profile, roles, models)
+              profile: dict[str, str], models: dict[str, str], notes: list[str],
+              extra: dict[str, str] | None = None,
+              with_project_config: bool = True) -> dict[Path, str]:
+    values = base_values(profile, roles, models, extra)
     generated: dict[Path, str] = {
         SETUP_FILE: setup_document(profile, roles, models),
         ROUTING_FILE: render(template_text(library, "routing.md"), values, "routing.md"),
@@ -508,16 +525,17 @@ def plan_full(args: argparse.Namespace, target: Path, library: Path, roles: list
             "or --models to change only models):\n" + "\n".join(f"  {c}" for c in conflicts)
         )
 
-    merged = {OPENCODE_CONFIG: plan_opencode_config(target, notes)}
-    if not args.no_claude:
-        merged[CLAUDE_FILE] = plan_claude_import(target, notes)
-    generated.update({relative: text for relative, text in merged.items() if text is not None})
+    if with_project_config:
+        merged = {OPENCODE_CONFIG: plan_opencode_config(target, notes)}
+        if not args.no_claude:
+            merged[CLAUDE_FILE] = plan_claude_import(target, notes)
+        generated.update({relative: text for relative, text in merged.items() if text is not None})
     return generated
 
 
 def plan_models(target: Path, library: Path, roles: list[dict], profile: dict[str, str],
-                models: dict[str, str]) -> dict[Path, str]:
-    values = base_values(profile, roles, models)
+                models: dict[str, str], extra: dict[str, str] | None = None) -> dict[Path, str]:
+    values = base_values(profile, roles, models, extra)
     planned: dict[Path, str] = {SETUP_FILE: setup_document(profile, roles, models)}
 
     routing = target / ROUTING_FILE
@@ -554,19 +572,149 @@ def plan_models(target: Path, library: Path, roles: list[dict], profile: dict[st
     return planned
 
 
+# ---- global install -------------------------------------------------------
+
+
+def config_home() -> Path:
+    """The OpenCode config directory: ${XDG_CONFIG_HOME:-~/.config}/opencode."""
+    base = os.environ.get("XDG_CONFIG_HOME", "")
+    root = Path(base) if base and os.path.isabs(base) else Path.home() / ".config"
+    return root / "opencode"
+
+
+def global_profile() -> dict[str, str]:
+    """Neutral profile values: the routing is read from inside any project."""
+    return {
+        "project_name": "this project",
+        "rules_file": "AGENTS.md",
+        "main_branch": "the repository's default branch",
+        "branch_convention": DEFAULT_BRANCH_CONVENTION,
+        "commit_convention": DEFAULT_COMMIT_CONVENTION,
+        "check_commands": "the project's own checks, as its rule file defines",
+        "safety_rules": DEFAULT_SAFETY_RULES,
+    }
+
+
+def global_intro(global_dir: Path) -> str:
+    return (
+        f"Installed globally: read by OpenCode (listed in `{common.tilde(global_dir / 'opencode.json')}` "
+        f"→ `instructions`), with the agents in `{common.tilde(global_dir / 'agents')}/`. "
+        "A project's own rules (`AGENTS.md`) and more specific routing take precedence over this file."
+    )
+
+
+def plan_global_config(path: Path, global_dir: Path, notes: list[str]) -> str | None:
+    """The global opencode.json with the routing instruction merged in, or None."""
+    if not path.exists() and (global_dir / "opencode.jsonc").exists():
+        notes.append("add the routing file to instructions in opencode.jsonc yourself")
+        return None
+    if path.exists():
+        text = read_text(path)
+        try:
+            config = json.loads(text) if text is not None else None
+        except json.JSONDecodeError:
+            config = None
+        if not isinstance(config, dict):
+            notes.append(f"{path} is not plain JSON; add the routing file to its instructions yourself")
+            return None
+    else:
+        config = {"$schema": "https://opencode.ai/config.json"}
+    instructions = config.setdefault("instructions", [])
+    if not isinstance(instructions, list):
+        notes.append(f"{path} instructions is not a list; add the routing file yourself")
+        return None
+    changed = False
+    reference = common.tilde(global_dir / "routing.md")
+    if reference not in instructions:
+        instructions.append(reference)
+        changed = True
+    if "default_agent" not in config:
+        config["default_agent"] = "orchestrator"
+        changed = True
+    elif config["default_agent"] != "orchestrator":
+        notes.append(
+            f"default_agent stays {config['default_agent']!r}; set it to \"orchestrator\" "
+            "to start sessions as the Orchestrator"
+        )
+    return json.dumps(config, indent=2) + "\n" if changed else None
+
+
+def install_global(global_dir: Path, state: Path, roles: list[dict], notes: list[str]) -> int:
+    """Copy the generated agents, command and routing into the global config."""
+    installs = {
+        global_dir / "agents" / f"{role['id']}.md": state / AGENTS_DIR / f"{role['id']}.md"
+        for role in roles
+    }
+    installs[global_dir / "commands" / "agent-setup.md"] = state / COMMAND_FILE
+    installs[global_dir / "routing.md"] = state / ROUTING_FILE
+    written: list[Path] = []
+    failure: OSError | None = None
+    for destination, source in installs.items():
+        data = source.read_bytes()
+        if read_text(destination) == data.decode("utf-8"):
+            continue
+        try:
+            common.write_private_file(destination, data, 0o644)
+        except OSError as error:
+            failure = error
+            break
+        written.append(destination)
+    config_path = global_dir / "opencode.json"
+    known_notes = len(notes)
+    config_text = plan_global_config(config_path, global_dir, notes)
+    for note in notes[known_notes:]:
+        print(f"Note: {note}")
+    if config_text is not None:
+        try:
+            common.write_private_file(config_path, config_text.encode("utf-8"), 0o644)
+        except OSError as error:
+            failure = failure or error
+        else:
+            written.append(config_path)
+    for path in written:
+        print(f"Installed {common.tilde(path)}")
+    if failure is not None:
+        print(f"Error: {failure}", file=sys.stderr)
+        return 1
+    if not written:
+        print("Global config already has these agents, command, routing and instructions.")
+    print("OpenCode reloads config automatically; use /reload to apply it now.")
+    return 0
+
+
 # ---- main -----------------------------------------------------------------
 
 
 def run(args: argparse.Namespace) -> int:
-    target = Path(os.path.abspath(Path(args.project).expanduser()))
-    if not target.is_dir():
-        raise SetupError(f"project directory not found: {target}")
     try:
         library = common.resolve_library_dir(args.library_dir)
     except ValueError as error:
         raise SetupError(str(error)) from error
     roles = load_roles(library)
     role_ids = [role["id"] for role in roles]
+    notes: list[str] = []
+    extra: dict[str, str] | None = None
+
+    if args.global_install:
+        if args.project:
+            raise SetupError("pass either a project directory or --global, not both")
+        global_dir = config_home()
+        target = global_dir / "agent-setup"
+        if not args.detect:
+            try:
+                target.mkdir(parents=True, exist_ok=True)
+            except OSError as error:
+                raise SetupError(f"cannot create {target}: {error}") from error
+        defaults = global_profile()
+        extra = {"ROUTING_INTRO": global_intro(global_dir)}
+    else:
+        if not args.project:
+            raise SetupError("a project directory is required (or --global)")
+        target = Path(os.path.abspath(Path(args.project).expanduser()))
+        if not target.is_dir():
+            raise SetupError(f"project directory not found: {target}")
+        defaults = detect_profile(target)
+
     existing = load_setup(target)
     sets = parse_pairs(args.set, "--set", PROFILE_KEYS)
     chosen = parse_pairs(args.model, "--model", role_ids)
@@ -576,7 +724,7 @@ def run(args: argparse.Namespace) -> int:
     if args.models and sets:
         raise SetupError("--set changes the profile; it cannot be combined with --models")
 
-    profile = detect_profile(target)
+    profile = defaults
     models: dict[str, str] = {}
     if existing is not None:
         profile.update({k: v for k, v in existing["profile"].items() if k in PROFILE_KEYS})
@@ -587,6 +735,7 @@ def run(args: argparse.Namespace) -> int:
     if args.detect:
         report = {
             "project": str(target),
+            "global": args.global_install,
             "configured": existing is not None,
             "profile": profile,
             "roles": {role["id"]: models.get(role["id"]) for role in roles},
@@ -607,15 +756,19 @@ def run(args: argparse.Namespace) -> int:
         )
     check_values(profile, models)
 
-    notes: list[str] = []
     if args.models:
-        planned = plan_models(target, library, roles, profile, models)
+        planned = plan_models(target, library, roles, profile, models, extra)
     else:
-        planned = plan_full(args, target, library, roles, profile, models, notes)
+        planned = plan_full(args, target, library, roles, profile, models, notes, extra,
+                            with_project_config=not args.global_install)
     changes = {rel: text for rel, text in planned.items() if read_text(target / rel) != text}
 
     if interactive:
         print("Step 3 of 3: install.")
+    if args.global_install and not changes:
+        for note in notes:
+            print(f"Note: {note}")
+        return install_global(global_dir, target, roles, notes)
     if not changes:
         print(f"Already up to date: {target}")
         for note in notes:
@@ -644,6 +797,8 @@ def run(args: argparse.Namespace) -> int:
     print(f"Wrote {len(written)} files in {target}")
     for note in notes:
         print(f"Note: {note}")
+    if args.global_install:
+        return install_global(global_dir, target, roles, notes)
     print("Restart OpenCode in that project so it loads the new agents.")
     return 0
 
@@ -654,7 +809,9 @@ def main() -> int:
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("project", help="project directory to set up (for example .)")
+    parser.add_argument("project", nargs="?", help="project directory to set up (for example .); omit with --global")
+    parser.add_argument("--global", dest="global_install", action="store_true",
+                        help="install for every project in the OpenCode config directory instead of one project")
     parser.add_argument("--models", action="store_true",
                         help="only change the model for each role in an existing setup")
     parser.add_argument("--detect", action="store_true",
