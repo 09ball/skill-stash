@@ -125,7 +125,7 @@ refreshes it. Replacing a saved file that came from a *different* source needs
 never modified or installed. Pass the real file path, not a symlink to it.
 
 The launcher reserves `import-settings`, `preset`, `setup`, `update`, `list`,
-`show` and `remove` as subcommands.
+`show`, `remove` and `doctor` as subcommands.
 If you have a skill folder literally named one of those, call
 `scripts/save-skill.py` directly or pass its path, e.g. `./preset`.
 
@@ -192,6 +192,28 @@ stash-skill remove my-skill       # asks first; installed copies are not touched
   the library directory, never follows a symlink, and leaves installed copies
   alone. If the saved files are already gone, it still cleans the catalog
   entry.
+
+## Check the library
+
+```sh
+stash-skill doctor          # a readable report
+stash-skill doctor --json   # the same report for agents
+```
+
+Read-only checks of the library and this installation, each line marked
+`ok:`, `info:`, `warn:` or `error:`:
+
+- saved skills: files present, `SKILL.md` there, not a symlink, inside the library
+- saved settings: file present and valid JSON, private permissions
+- duplicate names in the catalog, and a name saved as both a skill and a setting
+- presets that reference a member the catalog no longer has, or whose recorded
+  install is gone
+- library permissions (group/other readable files or directories)
+- the `~/.local/bin/stash-skill` symlink, if any, and whether it points at a real launcher
+- the tool's checkout: uncommitted changes, or commits behind the already-fetched upstream (suggests `stash-skill update`; nothing is fetched)
+
+The exit code is 1 when there is at least one error, 0 otherwise. It fixes
+nothing; it only reports.
 
 ## Update
 

@@ -17,6 +17,7 @@ PRESET = PROJECT / "scripts" / "preset.py"
 UPDATE = PROJECT / "scripts" / "update.py"
 SETUP = PROJECT / "scripts" / "setup.py"
 LIBRARY = PROJECT / "scripts" / "library.py"
+DOCTOR = PROJECT / "scripts" / "doctor.py"
 LAUNCHER = PROJECT / "stash-skill"
 INSTALLER = PROJECT / "install-stash-skill"
 
